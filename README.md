@@ -20,6 +20,7 @@
 - 请求入口：所有 Git 操作经宿主已认证的 `/api/git-sidebar/*` 路由，适配桌面 Web 和手机远程入口；不再依赖已移除的 `webRuntime` 服务，避免面板加载时出现 `HTTP 405`。
 - 每个区域独立滚动并限制最大高度；变更、Stash、Tag、历史列表到达顶部或底部后继续上下拉时产生带阻尼的回弹，支持滚轮、触控板和触摸，松手或停止滚动后自动回位；标题和提交框保持固定，系统开启「减少动态效果」时关闭回弹。
 - 引导页入口：右侧边栏引导页的「源代码管理」入口直接使用宿主原生卡片，图标、标题、圆角、边框和悬停效果与原生入口一致，不再附带插件来源文字；点击直接打开 Git 标签。
+- 顶栏待提交/推送项目列表：通过宿主 `conversation.session.header.actions` 插槽在会话顶部「工作目录」右侧展示存在未提交更改或未推送提交的项目入口及数量，全部干净且已推送时自动隐藏。点击入口展开浮层列出各项目的未提交数、未推送数、当前分支和目标会话，点击列表条目直接进入对应会话（当前会话已在目标项目内则保持当前会话，否则优先打开该项目最近活跃的非子 Agent、非空白会话，无会话时自动新建并打开）；工作区变动、侧边栏写操作成功、窗口重新聚焦、展开浮层及页面可见时的 30 秒轮询会自动刷新。
 
 差异按会话、文件、提交或提交区间分别打开标签页，布局与分屏由 DSH 管理；文件通过 DSH 文件预览器打开，`.html` / `.htm` 由 DSH 内置的 HTML 预览器在脚本可执行的隔离 iframe 中渲染，同目录的相对资源随文档一并加载。远端操作使用本机已有的 Git 认证和身份。
 
@@ -40,7 +41,7 @@ pnpm pack
 从 DSH 源码目录安装打包产物：
 
 ```sh
-pnpm dsh plugin --profile web add file:/绝对路径/dsh-git-sidebar-0.1.12.tgz
+pnpm dsh plugin --profile web add file:/绝对路径/dsh-git-sidebar-0.1.13.tgz
 ```
 
 使用已安装的 DSH CLI 时去掉前面的 `pnpm`。重新启动对应 Web 服务后，关闭旧标签页，重新打开终端打印的 URL，在引导页选择「源代码管理」。已有标签页时可通过标签栏的「+」回到引导页。
@@ -55,9 +56,9 @@ pnpm dsh plugin --profile web add file:/绝对路径/dsh-git-sidebar-0.1.12.tgz
 
 ## 验证
 
-本次开发的 `pnpm typecheck`、`pnpm test`（90 项）和 `pnpm build` 均已通过，`pnpm pack` 产出的 tgz 含全部 `lib/` 产物。开发依赖全部改用 npm 上的 `@deepseek-ai` 发布包后，npm 包侧有三处差异已适配：`Menu` 的坐标锚点改用 `anchorPoint`（与运行时行为等价）、路由测试为 `fetch` 补传 `browserPeer` 参数、Tooltip 悬停测试改派 `pointerover` / `pointerenter`（npm 版监听 pointer 事件）并 stub `matchMedia`。完整测试需要为测试进程临时提供 Git 作者／提交者身份和 `init.defaultBranch=main`。
+开发阶段 `pnpm typecheck`、`pnpm test`（92 项）和 `pnpm build` 均已通过，并通过无头 Chrome 对顶栏入口及浮层完成深浅主题与宽窄屏截图核对。完整测试需要为测试进程临时提供 Git 作者／提交者身份和 `init.defaultBranch=main`。
 
-现有测试涵盖真实临时 Git 仓库、路由认证和参数校验、Worktree、差异、历史 Tooltip 及列表交互。未安装到运行中的 DSH 实测；未修改宿主。
+现有测试涵盖真实临时 Git 仓库（含工作区未提交/未推送批量检测）、路由认证和参数校验、顶栏待提交/推送项目展示与会话跳转、Worktree、差异、历史 Tooltip 及列表交互。未安装到运行中的 DSH 实测；未修改宿主。
 
 ## 许可证
 

@@ -213,6 +213,12 @@ export declare const zh: {
     openEditor: string;
     copyRelative: string;
     copyAbsolute: string;
+    pendingProjects: string;
+    pendingProjectsTitle: string;
+    pendingProjectsAria: string;
+    pendingUncommitted: string;
+    pendingUnpushed: string;
+    pendingNewSession: string;
 };
 export declare const en: {
     git: string;
@@ -428,6 +434,12 @@ export declare const en: {
     openEditor: string;
     copyRelative: string;
     copyAbsolute: string;
+    pendingProjects: string;
+    pendingProjectsTitle: string;
+    pendingProjectsAria: string;
+    pendingUncommitted: string;
+    pendingUnpushed: string;
+    pendingNewSession: string;
 };
 export declare const LOCALE_NS = "gitSidebar";
 /**

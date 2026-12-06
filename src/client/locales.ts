@@ -213,6 +213,12 @@ export const zh = {
   openEditor: '打开编辑器',
   copyRelative: '复制相对地址',
   copyAbsolute: '复制绝对地址',
+  pendingProjects: '待提交/推送',
+  pendingProjectsTitle: '待提交或未推送的项目',
+  pendingProjectsAria: '{count} 个项目存在未提交或未推送代码',
+  pendingUncommitted: '{count} 未提交',
+  pendingUnpushed: '↑{count} 未推送',
+  pendingNewSession: '新建会话',
 }
 export const en = {
   git: 'Source Control',
@@ -428,6 +434,12 @@ export const en = {
   openEditor: 'Open editor',
   copyRelative: 'Copy relative path',
   copyAbsolute: 'Copy absolute path',
+  pendingProjects: 'Pending Git',
+  pendingProjectsTitle: 'Projects with pending Git changes',
+  pendingProjectsAria: '{count} project(s) with uncommitted or unpushed changes',
+  pendingUncommitted: '{count} uncommitted',
+  pendingUnpushed: '↑{count} unpushed',
+  pendingNewSession: 'New session',
 }
 export const LOCALE_NS = 'gitSidebar'
 

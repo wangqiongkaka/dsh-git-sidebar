@@ -35,6 +35,14 @@ export interface GitStatusResult {
   entries: GitStatusEntry[]
 }
 
+/** Pending uncommitted or unpushed counts for one repository path. */
+export interface GitWorkspacePending {
+  path: string
+  branch?: string
+  uncommitted: number
+  unpushed: number
+}
+
 /** One `git log` row. */
 export interface GitLogEntry {
   /** Short hash (7+ chars, display). */
@@ -256,6 +264,69 @@ export async function status(cwd: string): Promise<GitStatusResult> {
       .catch((): [number, number] => [0, 0]),
   ])
   return { isRepo: true, branch, ahead, behind, entries: parsePorcelainZ(raw) }
+}
+
+/** Commits on HEAD not yet on its upstream, or not on any remote when no upstream is set. */
+async function unpushedCount(cwd: string): Promise<number> {
+  try {
+    const value = await runGit(cwd, ['rev-list', '--left-right', '--count', '@{upstream}...HEAD'])
+    const [, ahead = 0] = value.trim().split(/\s+/).map(Number)
+    return Number.isFinite(ahead) ? ahead : 0
+  } catch {
+    // No configured upstream: only count local commits when the repo actually has a remote.
+    const remotes = (await runGit(cwd, ['remote']).catch(() => '')).trim()
+    if (remotes === '') return 0
+    const count = Number((await runGit(cwd, ['rev-list', '--count', 'HEAD', '--not', '--remotes']).catch(() => '0')).trim())
+    return Number.isFinite(count) ? count : 0
+  }
+}
+
+/** Pending uncommitted/unpushed summary for one directory, or null when clean or not a repo. */
+export async function pendingStatus(cwd: string): Promise<GitWorkspacePending | null> {
+  if (!existsSync(cwd)) return null
+  try {
+    if (!(await isGitRepo(cwd))) return null
+    const [branch, raw, unpushed] = await Promise.all([
+      currentBranch(cwd).catch(() => 'HEAD'),
+      runGit(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=normal']),
+      unpushedCount(cwd),
+    ])
+    const uncommitted = parsePorcelainZ(raw).length
+    if (uncommitted === 0 && unpushed === 0) return null
+    return { path: cwd, branch, uncommitted, unpushed }
+  } catch {
+    return null
+  }
+}
+
+/** Batch-check workspace paths with bounded concurrency; returns only repos with uncommitted or unpushed work. */
+export async function workspacePending(paths: readonly string[], concurrency = 6): Promise<GitWorkspacePending[]> {
+  const unique: string[] = []
+  const resolvedByRaw = new Map<string, string>()
+  const seen = new Set<string>()
+  for (const raw of paths) {
+    const normalized = resolve(raw)
+    resolvedByRaw.set(raw, normalized)
+    if (!seen.has(normalized)) {
+      seen.add(normalized)
+      unique.push(normalized)
+    }
+  }
+  const results = new Map<string, GitWorkspacePending | null>()
+  let cursor = 0
+  const worker = async () => {
+    while (cursor < unique.length) {
+      const target = unique[cursor++]!
+      results.set(target, await pendingStatus(target))
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, unique.length) }, worker))
+  const items: GitWorkspacePending[] = []
+  for (const raw of paths) {
+    const found = results.get(resolvedByRaw.get(raw)!)
+    if (found !== undefined && found !== null) items.push({ ...found, path: raw })
+  }
+  return items
 }
 
 /** Fetch the current remote, or every configured remote. */

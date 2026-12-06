@@ -15,6 +15,13 @@ export interface GitStatusResult {
     behind: number;
     entries: GitStatusEntry[];
 }
+/** Pending uncommitted or unpushed counts for one repository path. */
+export interface GitWorkspacePending {
+    path: string;
+    branch?: string;
+    uncommitted: number;
+    unpushed: number;
+}
 /** One `git log` row. */
 export interface GitLogEntry {
     /** Short hash (7+ chars, display). */
@@ -103,6 +110,10 @@ export declare function repoRoot(cwd: string): Promise<string>;
 export declare function currentBranch(cwd: string): Promise<string>;
 /** Working-tree status (untracked included). */
 export declare function status(cwd: string): Promise<GitStatusResult>;
+/** Pending uncommitted/unpushed summary for one directory, or null when clean or not a repo. */
+export declare function pendingStatus(cwd: string): Promise<GitWorkspacePending | null>;
+/** Batch-check workspace paths with bounded concurrency; returns only repos with uncommitted or unpushed work. */
+export declare function workspacePending(paths: readonly string[], concurrency?: number): Promise<GitWorkspacePending[]>;
 /** Fetch the current remote, or every configured remote. */
 export declare function fetchRemote(cwd: string, all?: boolean): Promise<void>;
 /** Push the current branch to its configured upstream. */

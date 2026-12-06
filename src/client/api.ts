@@ -97,6 +97,12 @@ export interface GitWorktree {
   locked: boolean
   prunable: boolean
 }
+export interface GitWorkspacePending {
+  path: string
+  branch?: string
+  uncommitted: number
+  unpushed: number
+}
 export type GitOperation = 'merge' | 'rebase'
 
 /** Text read result. */
@@ -104,6 +110,20 @@ export interface FsTextResult { kind: 'text'; content: string; truncated: boolea
 /** Binary read result (no content; images load through the media route).
  *  `head` carries the first bytes (base64) for viewer detect sniffing. */
 export interface FsBinaryResult { kind: 'binary'; size: number; truncated: boolean; head: string }
+
+const MUTATING_METHODS = new Set([
+  'git.stash', 'git.stash-pop', 'git.stash-apply', 'git.commit', 'git.wip-commit', 'git.wip-undo',
+  'git.fast-forward', 'git.reset-to-upstream', 'git.push', 'git.checkout', 'git.merge', 'git.rebase',
+  'git.worktree-merge', 'git.operation-continue', 'git.operation-abort', 'git.discard', 'git.discard-all',
+  'git.revert', 'git.cherry-pick',
+])
+const mutationListeners = new Set<() => void>()
+
+/** Subscribe to successful mutating Git RPCs (commit, push, discard, stash, etc.). */
+export function onGitMutated(listener: () => void): () => void {
+  mutationListeners.add(listener)
+  return () => { mutationListeners.delete(listener) }
+}
 
 async function call<T>(method: string, payload: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
   let response: Response
@@ -125,6 +145,7 @@ async function call<T>(method: string, payload: Record<string, unknown>, signal?
       parsed?.error?.message ?? `HTTP ${response.status}`,
     )
   }
+  if (MUTATING_METHODS.has(method)) for (const listener of mutationListeners) listener()
   return parsed.value as T
 }
 
@@ -225,6 +246,8 @@ export const api = {
     call<{ entries: GitWorktree[]; pathPrefix: string }>('git.worktree-list', scopePayload(scope, {}), signal),
   gitWorktreeLinked: (path: string) =>
     call<{ linked: boolean; main?: string }>('git.worktree-linked', { path }),
+  gitWorkspacePending: (paths: string[], signal?: AbortSignal) =>
+    call<{ items: GitWorkspacePending[] }>('git.workspace-pending', { paths }, signal),
   gitWorktreeAdd: (scope: SessionScope, path: string, branch: string, base?: string) =>
     call<{ path: string }>('git.worktree-add', scopePayload(scope, { path, branch, ...(base === undefined ? {} : { base }) })),
   gitWorktreeMerge: (scope: SessionScope, targetPath: string, sourceBranch: string) =>

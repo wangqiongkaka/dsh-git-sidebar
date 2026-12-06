@@ -131,6 +131,10 @@ it('keeps failures explicit and rejects cross-site requests and option injection
     ['git.branch-delete', { names: ['ok', '--exec=touch /tmp/x'], remote: true }], ['git.branch-delete', { names: [] }],
     ['git.range-diff', { from: '--output=/tmp/x', to: 'HEAD' }],
     ['git.worktree-linked', { path: '--exec=bad' }],
+    ['git.workspace-pending', { paths: ['--exec=bad'] }],
+    ['git.workspace-pending', { paths: ['relative/path'] }],
+    ['git.workspace-pending', { paths: 'not-an-array' }],
+    ['git.workspace-pending', { paths: [123] }],
   ] as const) expect((await call(method, payload)).status).toBe(400)
   expect((await call('git.worktree-linked')).status).toBe(400)
   expect((await call('git.branch-list')).body.value.local[0]).toMatchObject({ name: 'main', current: true })
@@ -159,6 +163,15 @@ it('uses the current Connection services and routes the real client status reque
     expect(await clientApi.gitWorktrees({ sessionId: 'test' })).toHaveProperty('entries')
     expect(await clientApi.gitStashList({ sessionId: 'test' })).toEqual({ entries: [] })
     expect(await clientApi.gitTags({ sessionId: 'test' })).toEqual({ entries: [] })
+    expect(await clientApi.gitWorkspacePending([root])).toEqual({ items: [] })
+    await writeFile(join(root, 'pending-route.txt'), 'dirty\n')
+    try {
+      expect(await clientApi.gitWorkspacePending([root])).toEqual({
+        items: [{ path: root, branch: 'main', uncommitted: 1, unpushed: 0 }],
+      })
+    } finally {
+      await rm(join(root, 'pending-route.txt'), { force: true })
+    }
     expect(inject).toEqual({ sessions: { required: true }, agents: { required: true }, connection: { required: true }, workingDirectory: { required: false } })
   } finally { vi.unstubAllGlobals() }
 })

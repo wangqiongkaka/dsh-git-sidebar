@@ -84,6 +84,12 @@ export interface GitWorktree {
     locked: boolean;
     prunable: boolean;
 }
+export interface GitWorkspacePending {
+    path: string;
+    branch?: string;
+    uncommitted: number;
+    unpushed: number;
+}
 export type GitOperation = 'merge' | 'rebase';
 /** Text read result. */
 export interface FsTextResult {
@@ -99,6 +105,8 @@ export interface FsBinaryResult {
     truncated: boolean;
     head: string;
 }
+/** Subscribe to successful mutating Git RPCs (commit, push, discard, stash, etc.). */
+export declare function onGitMutated(listener: () => void): () => void;
 /** One request's session scope: the conversation id plus its cwd when known. */
 export interface SessionScope {
     sessionId: string;
@@ -215,6 +223,9 @@ export declare const api: {
     gitWorktreeLinked: (path: string) => Promise<{
         linked: boolean;
         main?: string;
+    }>;
+    gitWorkspacePending: (paths: string[], signal?: AbortSignal) => Promise<{
+        items: GitWorkspacePending[];
     }>;
     gitWorktreeAdd: (scope: SessionScope, path: string, branch: string, base?: string) => Promise<{
         path: string;

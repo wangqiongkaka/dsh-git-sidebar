@@ -13,13 +13,29 @@ import { IconBranchOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-prim
 import { sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import { GitView } from './GitView.tsx'
 import { DiffTab } from './DiffTab.tsx'
-import { api } from './api.ts'
+import { PendingProjectsAction, pickWorkspaceSession, type PendingProjectItem } from './PendingProjectsAction.tsx'
+import { api, onGitMutated, type GitWorkspacePending } from './api.ts'
 import { attachLocale, en, LOCALE_NS, t, zh } from './locales.ts'
 import { parseDiffAddress, diffTitle } from './navigation.ts'
 import type { SidebarDiffRef } from './state.ts'
 import css from './sidebar.module.css'
 
+declare module '@deepseek-ai/dsh-client-ui-slots' {
+  interface SlotMap {
+    'conversation.session.header.actions': {
+      kind: 'list'
+      scope: 'session'
+      owner: { children?: never }
+    }
+  }
+}
+
 export const inject = ['slots', 'locale', 'sidebarRightTabs', 'sessions', 'workspaces', 'uiWorkspace']
+
+function pathLabel(path: string): string {
+  const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/)
+  return parts[parts.length - 1] || path
+}
 
 function sessionDirectory(session: { cwd?: string; projectionValues?: object } | undefined): string | undefined {
   const values = session?.projectionValues
@@ -212,6 +228,115 @@ export function apply(ctx: Context): void {
     }
   })
   function GitTitle() { useLanguage(); return <><IconBranchOutlineRegular size={16} /> {t('git')}</> }
+  const pendingListeners = new Set<() => void>()
+  let pendingSnapshot: { byPath: ReadonlyMap<string, GitWorkspacePending>; refreshing: boolean } = {
+    byPath: new Map(), refreshing: false,
+  }
+  const emitPending = (next: typeof pendingSnapshot) => {
+    pendingSnapshot = next
+    for (const listener of pendingListeners) listener()
+  }
+  const subscribePending = (listener: () => void) => {
+    pendingListeners.add(listener)
+    return () => { pendingListeners.delete(listener) }
+  }
+  let pendingSeq = 0
+  let lastRefreshAt = 0
+  let pendingLive = true
+  const refreshPending = () => {
+    const paths = ctx.workspaces.list.getSnapshot().items.map(item => item.path).filter(Boolean)
+    if (paths.length === 0) {
+      pendingSeq += 1
+      if (pendingSnapshot.byPath.size > 0 || pendingSnapshot.refreshing) emitPending({ byPath: new Map(), refreshing: false })
+      return
+    }
+    const seq = ++pendingSeq
+    lastRefreshAt = Date.now()
+    emitPending({ byPath: pendingSnapshot.byPath, refreshing: true })
+    void api.gitWorkspacePending(paths).then(({ items }) => {
+      if (!pendingLive || seq !== pendingSeq) return
+      emitPending({ byPath: new Map(items.map(item => [item.path, item])), refreshing: false })
+    }, () => {
+      if (!pendingLive || seq !== pendingSeq) return
+      emitPending({ byPath: pendingSnapshot.byPath, refreshing: false })
+    })
+  }
+  ctx.effect(() => {
+    pendingLive = true
+    let knownPaths = ''
+    const checkPaths = () => {
+      const joined = ctx.workspaces.list.getSnapshot().items.map(item => item.path).join('\0')
+      if (joined !== knownPaths) {
+        knownPaths = joined
+        refreshPending()
+      }
+    }
+    const onFocusOrVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      if (Date.now() - lastRefreshAt >= 5_000) refreshPending()
+    }
+    const unsubscribeWorkspaces = ctx.workspaces.list.subscribe(checkPaths)
+    const unsubscribeMutations = onGitMutated(refreshPending)
+    if (typeof window !== 'undefined') window.addEventListener('focus', onFocusOrVisible)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onFocusOrVisible)
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      refreshPending()
+    }, 30_000)
+    checkPaths()
+    return () => {
+      pendingLive = false
+      clearInterval(timer)
+      if (typeof window !== 'undefined') window.removeEventListener('focus', onFocusOrVisible)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onFocusOrVisible)
+      unsubscribeMutations()
+      unsubscribeWorkspaces()
+    }
+  })
+  function PendingHeaderAction({ sessionId, useSessions }: PropsRuntime<'conversation.session.header.actions'>) {
+    useLanguage()
+    const { byPath, refreshing } = useSyncExternalStore(subscribePending, () => pendingSnapshot)
+    const workspaceItems = useSyncExternalStore(
+      listener => ctx.workspaces.list.subscribe(listener),
+      () => ctx.workspaces.list.getSnapshot().items,
+    )
+    const sessionsById = useSessions(state => state.byId)
+    const currentCwd = sessionDirectory(sessionsById[sessionId])
+    const items = useMemo<PendingProjectItem[]>(() => {
+      const rows: PendingProjectItem[] = []
+      for (const workspace of workspaceItems) {
+        const status = byPath.get(workspace.path)
+        if (status === undefined || (status.uncommitted === 0 && status.unpushed === 0)) continue
+        const target = pickWorkspaceSession(workspace, sessionsById, sessionId)
+        const current = workspace.sessionIds.includes(sessionId) || (currentCwd !== undefined && currentCwd === workspace.path)
+        rows.push({
+          workspaceId: workspace.workspaceId,
+          title: workspace.title || pathLabel(workspace.path),
+          path: workspace.path,
+          branch: status.branch,
+          uncommitted: status.uncommitted,
+          unpushed: status.unpushed,
+          sessionId: target?.id,
+          sessionTitle: target?.displayTitle,
+          current,
+        })
+      }
+      return rows
+    }, [workspaceItems, byPath, sessionsById, sessionId, currentCwd])
+    const openProjectSession = async (item: PendingProjectItem) => {
+      const workspace = ctx.workspaces.list.getSnapshot().items.find(entry => entry.workspaceId === item.workspaceId)
+      if (workspace === undefined) return
+      const { byId } = ctx.sessions.list.getSnapshot()
+      const target = pickWorkspaceSession(workspace, byId, sessionId)
+      if (target !== undefined) {
+        ctx.uiWorkspace.openSession(target.id)
+        return
+      }
+      const created = await ctx.sessions.create({ workspaceId: workspace.workspaceId })
+      ctx.uiWorkspace.openSession(created)
+    }
+    return <PendingProjectsAction items={items} refreshing={refreshing} onRefresh={refreshPending} onOpen={openProjectSession} />
+  }
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
     { name: 'sidebar.right.pane.tab', key: 'dsh-git-sidebar' }, GitBody,
   )))
@@ -220,5 +345,9 @@ export function apply(ctx: Context): void {
   )))
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register(
     { name: 'sidebar.right.pane.tab.title', key: 'dsh-git-sidebar' }, GitTitle,
+  )))
+  ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register(
+    { name: 'conversation.session.header.actions', id: 'dsh-git-sidebar/pending-projects', order: 20 },
+    PendingHeaderAction,
   )))
 }

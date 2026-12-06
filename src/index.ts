@@ -12,8 +12,19 @@ export const inject = {
 }
 export const Config = Schema.object({ readLimit: Schema.number().min(1).default(2 * 1024 * 1024) })
 function requireAbsolute(path: string): string {
-  if (!isAbsolute(path)) throw new SidebarError('bad-request', 'expected an absolute path')
+  if (path.includes('\0') || !isAbsolute(path)) throw new SidebarError('bad-request', 'expected an absolute path')
   return resolve(path)
+}
+
+/** Validate a bounded list of absolute workspace paths (empty list allowed). */
+function requireAbsolutePathList(payload: unknown, key: string): string[] {
+  const value = (payload as Record<string, unknown>)[key]
+  if (!Array.isArray(value) || value.length > 200) throw new SidebarError('bad-request', `expected a "${key}" path list`)
+  return value.map((item) => {
+    const raw = requireString({ [key]: item }, key)
+    requireAbsolute(raw)
+    return raw
+  })
 }
 /** Narrow a stash ref to the `stash@{n}` shape git itself prints — the ref
  *  reaches the host over the wire, and an arbitrary string would let a caller
@@ -330,6 +341,9 @@ export function buildApi(
       const main = await git.linkedWorktreeMain(requireAbsolute(requireString(payload, 'path')))
       return main === undefined ? { linked: false } : { linked: true, main }
     },
+    'git.workspace-pending': async (payload) => ({
+      items: await git.workspacePending(requireAbsolutePathList(payload, 'paths')),
+    }),
     'git.worktree-add': async (payload) => {
       const { cwd } = cwdOf(payload)
       const record = payload as { base?: unknown }

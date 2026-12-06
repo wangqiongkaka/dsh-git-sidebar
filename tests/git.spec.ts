@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { alignDiffLines, parseUnifiedDiff } from '../src/client/DiffView.tsx'
 import { defaultWorktreeDraft } from '../src/client/GitView.tsx'
-import { addWorktree, linkedWorktreeMain, removeWorktree, branchDelete, branchDeleteRemote, branchOverview, branchPrune, branches, createTag, deleteTag, discard, discardAll, fastForward, parseLogLines, parsePorcelainZ, pushTag, rebase, resetToUpstream, stash, stashList, stashPop, status, tags, wipCommit, wipUndo } from '../src/git.ts'
+import { addWorktree, linkedWorktreeMain, removeWorktree, branchDelete, branchDeleteRemote, branchOverview, branchPrune, branches, createTag, deleteTag, discard, discardAll, fastForward, parseLogLines, parsePorcelainZ, pushTag, rebase, resetToUpstream, stash, stashList, stashPop, status, tags, wipCommit, wipUndo, workspacePending } from '../src/git.ts'
 
 describe('git worktree defaults', () => {
   it('creates a new branch draft based on the current branch', () => {
@@ -714,6 +714,81 @@ describe('branch manager', () => {
       const pruned = await branchOverview(local)
       expect(pruned.remotes.map(entry => entry.name)).not.toContain('origin/feature')
       expect(pruned.local.find(entry => entry.name === 'tracks-feature')).toMatchObject({ gone: true })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('workspace pending detection', () => {
+  const gitRun = (cwd: string, args: string[]): string => {
+    const result = spawnSync('git', ['-C', cwd, ...args], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'dsh-sidebar-test',
+        GIT_AUTHOR_EMAIL: 'test@dsh.invalid',
+        GIT_COMMITTER_NAME: 'dsh-sidebar-test',
+        GIT_COMMITTER_EMAIL: 'test@dsh.invalid',
+      },
+    })
+    if (result.status !== 0) throw new Error(result.stderr || `git ${args[0] ?? ''} failed`)
+    return result.stdout
+  }
+
+  it('reports uncommitted and unpushed repositories while skipping clean, local-only, and non-repo directories', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-sidebar-pending-'))
+    const remote = join(root, 'remote.git')
+    const clean = join(root, 'clean')
+    const dirty = join(root, 'dirty')
+    const ahead = join(root, 'ahead')
+    const noUpstream = join(root, 'no-upstream')
+    const localOnly = join(root, 'local-only')
+    const plain = join(root, 'plain')
+    const missing = join(root, 'missing')
+    try {
+      mkdirSync(remote)
+      gitRun(remote, ['init', '--bare', '-q', '-b', 'main'])
+      mkdirSync(clean)
+      gitRun(clean, ['init', '-q', '-b', 'main'])
+      writeFileSync(join(clean, 'a.txt'), 'base\n')
+      gitRun(clean, ['add', '-A'])
+      gitRun(clean, ['commit', '-q', '-m', 'base'])
+      gitRun(clean, ['remote', 'add', 'origin', remote])
+      gitRun(clean, ['push', '-q', '-u', 'origin', 'main'])
+
+      gitRun(root, ['clone', '-q', remote, dirty])
+      writeFileSync(join(dirty, 'a.txt'), 'modified\n')
+      writeFileSync(join(dirty, 'b.txt'), 'untracked\n')
+
+      gitRun(root, ['clone', '-q', remote, ahead])
+      writeFileSync(join(ahead, 'c.txt'), 'commit 1\n')
+      gitRun(ahead, ['add', '-A'])
+      gitRun(ahead, ['commit', '-q', '-m', 'ahead 1'])
+      writeFileSync(join(ahead, 'd.txt'), 'commit 2\n')
+      gitRun(ahead, ['add', '-A'])
+      gitRun(ahead, ['commit', '-q', '-m', 'ahead 2'])
+
+      gitRun(root, ['clone', '-q', remote, noUpstream])
+      gitRun(noUpstream, ['checkout', '-q', '-b', 'feat/local'])
+      writeFileSync(join(noUpstream, 'e.txt'), 'local branch commit\n')
+      gitRun(noUpstream, ['add', '-A'])
+      gitRun(noUpstream, ['commit', '-q', '-m', 'unpushed local branch'])
+
+      mkdirSync(localOnly)
+      gitRun(localOnly, ['init', '-q', '-b', 'main'])
+      writeFileSync(join(localOnly, 'l.txt'), 'local\n')
+      gitRun(localOnly, ['add', '-A'])
+      gitRun(localOnly, ['commit', '-q', '-m', 'local only'])
+
+      mkdirSync(plain)
+
+      const items = await workspacePending([clean, dirty, ahead, noUpstream, localOnly, plain, missing])
+      expect(items).toEqual([
+        { path: dirty, branch: 'main', uncommitted: 2, unpushed: 0 },
+        { path: ahead, branch: 'main', uncommitted: 0, unpushed: 2 },
+        { path: noUpstream, branch: 'feat/local', uncommitted: 0, unpushed: 1 },
+      ])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

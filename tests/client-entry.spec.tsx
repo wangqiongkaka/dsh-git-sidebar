@@ -260,3 +260,110 @@ describe('Workspace Worktree icon', () => {
     }
   })
 })
+
+describe('header pending projects action', () => {
+  it('shows projects with uncommitted or unpushed changes in the header and opens their session on click', async () => {
+    let pendingItems = [
+      { path: '/proj-a', branch: 'feat/a', uncommitted: 3, unpushed: 0 },
+      { path: '/proj-b', branch: 'main', uncommitted: 1, unpushed: 2 },
+      { path: '/proj-empty', branch: 'dev', uncommitted: 0, unpushed: 1 },
+    ]
+    const pendingSpy = vi.spyOn(api, 'gitWorkspacePending').mockImplementation(async () => ({ items: pendingItems }))
+    let headerAction: ComponentType<Record<string, unknown>> | undefined
+    let headerRegistration: Record<string, unknown> | undefined
+    const opened: string[] = []
+    const createSession = vi.fn(async ({ workspaceId }: { workspaceId: string }) => `new:${workspaceId}`)
+    const workspaces = [
+      { workspaceId: 'ws-a', title: 'Project A', path: '/proj-a', sessionIds: ['sub-a', 'old-a', 'recent-a', 'blank-a'] },
+      { workspaceId: 'ws-b', title: 'Project B', path: '/proj-b', sessionIds: ['cur-b'] },
+      { workspaceId: 'ws-clean', title: 'Clean Project', path: '/proj-clean', sessionIds: ['s-clean'] },
+      { workspaceId: 'ws-empty', title: 'Empty Project', path: '/proj-empty', sessionIds: [] },
+    ]
+    const byId = {
+      'sub-a': { id: 'sub-a', displayTitle: 'Subagent', origin: 'subagent', updatedAt: 999 },
+      'old-a': { id: 'old-a', displayTitle: 'Earlier chat', origin: 'user', blank: false, updatedAt: 100 },
+      'recent-a': { id: 'recent-a', displayTitle: 'Latest chat', origin: 'user', blank: false, updatedAt: 500 },
+      'blank-a': { id: 'blank-a', displayTitle: 'Blank', origin: 'user', blank: true, updatedAt: 800 },
+      'cur-b': { id: 'cur-b', displayTitle: 'Current chat', origin: 'user', blank: false, updatedAt: 300 },
+      's-clean': { id: 's-clean', displayTitle: 'Clean chat', origin: 'user', blank: false, updatedAt: 200 },
+    }
+    const ctx = {
+      effect,
+      locale: { register: () => () => {}, subscribe: () => () => {}, getSnapshot: () => ({ active: 'zh' }) },
+      sidebarRightTabs: { register: () => () => {} },
+      sessions: { list: { getSnapshot: () => ({ byId }) }, create: createSession },
+      workspaces: { list: { getSnapshot: () => ({ items: workspaces }), subscribe: () => () => {} } },
+      uiWorkspace: { openSession: (id: string) => { opened.push(id) } },
+      slots: {
+        inject: (_name: string, register: () => () => void) => register(),
+        register(options: Record<string, unknown>, component: ComponentType<Record<string, unknown>>) {
+          if (options.name === 'conversation.session.header.actions') {
+            headerRegistration = options
+            headerAction = component
+          }
+          return () => {}
+        },
+      },
+    }
+    apply(ctx as never)
+    expect(headerRegistration).toMatchObject({ name: 'conversation.session.header.actions', id: 'dsh-git-sidebar/pending-projects', order: 20 })
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => {
+        root.render(createElement(headerAction!, {
+          sessionId: 'cur-b',
+          useSessions: (select: (state: { byId: typeof byId }) => unknown) => select({ byId }),
+        }))
+      })
+      await vi.waitFor(() => {
+        expect(host.querySelector('button')?.textContent).toContain('待提交/推送')
+      })
+      const trigger = host.querySelector<HTMLButtonElement>('button')!
+      expect(trigger.textContent).toContain('3')
+
+      // Open popover and verify project rows, counts, branch, and session labels.
+      act(() => { trigger.click() })
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+      expect(dialog).not.toBeNull()
+      expect(dialog.textContent).toContain('Project A')
+      expect(dialog.textContent).toContain('3 未提交')
+      expect(dialog.textContent).toContain('Latest chat')
+      expect(dialog.textContent).toContain('Project B')
+      expect(dialog.textContent).toContain('↑2 未推送')
+      expect(dialog.textContent).toContain('当前')
+      expect(dialog.textContent).toContain('Empty Project')
+      expect(dialog.textContent).toContain('新建会话')
+      expect(dialog.textContent).not.toContain('Clean Project')
+
+      // Clicking Project A opens its most recently updated non-subagent, non-blank session and closes the popover.
+      const rows = [...dialog.querySelectorAll<HTMLButtonElement>('[role="listitem"] button')]
+      await act(async () => { rows[0]!.click() })
+      expect(opened).toEqual(['recent-a'])
+      expect(document.querySelector('[role="dialog"]')).toBeNull()
+
+      // Clicking Empty Project creates a new session in that workspace and opens it.
+      act(() => { trigger.click() })
+      const reopened = document.querySelector<HTMLElement>('[role="dialog"]')!
+      await act(async () => { reopened.querySelectorAll<HTMLButtonElement>('[role="listitem"] button')[2]!.click() })
+      expect(createSession).toHaveBeenCalledWith({ workspaceId: 'ws-empty' })
+      expect(opened).toEqual(['recent-a', 'new:ws-empty'])
+
+      // Escape dismisses the popover.
+      act(() => { trigger.click() })
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+      act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+      expect(document.querySelector('[role="dialog"]')).toBeNull()
+
+      // When all projects become clean/pushed, the header trigger hides completely.
+      pendingItems = []
+      act(() => { trigger.click() })
+      await vi.waitFor(() => { expect(host.querySelector('button')).toBeNull() })
+      expect(pendingSpy).toHaveBeenCalled()
+    } finally {
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
+})
