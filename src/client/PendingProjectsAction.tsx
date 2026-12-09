@@ -1,12 +1,45 @@
 /** Header action showing projects with uncommitted or unpushed Git changes. */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import {
-  IconBranchOutlineRegular, IconRefreshOutlineRegular, MenuSurface, useDismissOnOutsidePointer,
+  IconBranchOutlineRegular, IconEllipsisOutlineRegular, IconRefreshOutlineRegular, Menu, MenuSurface,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { t } from './locales.ts'
+import { pathLabel } from './paths.ts'
 import css from './sidebar.module.css'
+
+const ignoreKey = 'dsh-git-sidebar:pending-ignored-workspaces'
+
+function readIgnored(): string | null {
+  try {
+    return window.localStorage.getItem(ignoreKey)
+  } catch {
+    return null
+  }
+}
+
+function ignoredIds(raw: string | null): string[] {
+  try {
+    const ids: unknown = JSON.parse(raw ?? '[]')
+    if (Array.isArray(ids)) return ids.filter((id): id is string => typeof id === 'string')
+  } catch {
+    // A malformed browser preference should not hide any pending changes.
+  }
+  return []
+}
+
+function subscribeIgnored(onChange: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === ignoreKey || event.key === null) onChange()
+  }
+  window.addEventListener('storage', onStorage)
+  window.addEventListener(ignoreKey, onChange)
+  return () => {
+    window.removeEventListener('storage', onStorage)
+    window.removeEventListener(ignoreKey, onChange)
+  }
+}
 
 export interface WorkspaceSessionCandidate {
   id: string
@@ -30,6 +63,7 @@ export interface PendingProjectItem {
 
 export interface PendingProjectsActionProps {
   items: readonly PendingProjectItem[]
+  workspaces: readonly { workspaceId: string; title?: string; path: string }[]
   refreshing: boolean
   onRefresh: () => void
   onOpen: (item: PendingProjectItem) => Promise<void> | void
@@ -64,30 +98,55 @@ export function pickWorkspaceSession<T extends WorkspaceSessionCandidate>(
   return best
 }
 
-export function PendingProjectsAction({ items, refreshing, onRefresh, onOpen }: PendingProjectsActionProps) {
+export function PendingProjectsAction({ items, workspaces, refreshing, onRefresh, onOpen }: PendingProjectsActionProps) {
   const anchor = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
+  const undo = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [openingId, setOpeningId] = useState<string | null>(null)
+  const [menuId, setMenuId] = useState<string | null>(null)
+  const [lastIgnored, setLastIgnored] = useState<PendingProjectItem | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [position, setPosition] = useState<{ top: number; left: number; width: number } | null>(null)
-
-  useDismissOnOutsidePointer(anchor, open, setOpen, panel)
+  const stored = useSyncExternalStore(subscribeIgnored, readIgnored, () => null)
+  const excluded = useMemo(() => new Set(ignoredIds(stored)), [stored])
+  const visible = items.filter(item => !excluded.has(item.workspaceId))
+  const ignored = workspaces.filter(workspace => excluded.has(workspace.workspaceId))
+  const count = visible.length
+  const hasEntry = count > 0 || ignored.length > 0
+  const notice = lastIgnored !== null && excluded.has(lastIgnored.workspaceId) ? lastIgnored : null
 
   useEffect(() => {
-    if (items.length === 0 && open) setOpen(false)
-  }, [items.length, open])
+    if (!hasEntry && open) setOpen(false)
+  }, [hasEntry, open])
+
+  useLayoutEffect(() => {
+    if (open && hasEntry) panel.current?.focus()
+  }, [open, hasEntry])
+
+  useEffect(() => {
+    if (notice !== null) undo.current?.focus()
+  }, [notice])
 
   useEffect(() => {
     if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (target instanceof Element && !anchor.current?.contains(target) && !panel.current?.contains(target)
+        && target.closest(`.${css.pendingMenu}`) === null) setOpen(false)
+    }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
         setOpen(false)
         anchor.current?.focus()
       }
     }
+    document.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
-    return () => { document.removeEventListener('keydown', onKeyDown) }
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
   }, [open])
 
   useLayoutEffect(() => {
@@ -111,18 +170,42 @@ export function PendingProjectsAction({ items, refreshing, onRefresh, onOpen }: 
       window.removeEventListener('resize', place)
       window.removeEventListener('scroll', place, true)
     }
-  }, [open, items.length])
+  }, [open, count])
 
-  if (items.length === 0) return null
+  if (!hasEntry) return null
 
   const Surface = MenuSurface ?? 'div'
-  const label = t('pendingProjectsAria', { count: items.length })
+  const label = count > 0 ? t('pendingProjectsAria', { count }) : t('pendingProjects')
 
   const toggle = () => {
     const next = !open
     setError(null)
+    setMenuId(null)
+    setLastIgnored(null)
     setOpen(next)
     if (next) onRefresh()
+  }
+
+  const updateIgnored = (id: string, ignore: boolean) => {
+    const ids = new Set(ignoredIds(readIgnored()))
+    if (ignore) ids.add(id)
+    else ids.delete(id)
+    try {
+      window.localStorage.setItem(ignoreKey, JSON.stringify([...ids]))
+    } catch {
+      setError(t('pendingIgnoreSaveFailed'))
+      return false
+    }
+    setError(null)
+    window.dispatchEvent(new Event(ignoreKey))
+    return true
+  }
+
+  const restore = (id: string) => {
+    if (!updateIgnored(id, false)) return
+    if (lastIgnored?.workspaceId === id) setLastIgnored(null)
+    panel.current?.focus()
+    onRefresh()
   }
 
   const handleOpen = async (item: PendingProjectItem) => {
@@ -152,19 +235,20 @@ export function PendingProjectsAction({ items, refreshing, onRefresh, onOpen }: 
       >
         <IconBranchOutlineRegular size={14} className={css.pendingTriggerIcon} />
         <span className={css.pendingTriggerLabel}>{t('pendingProjects')}</span>
-        <span className={css.pendingTriggerCount}>{items.length}</span>
+        {count > 0 && <span className={css.pendingTriggerCount}>{count}</span>}
       </button>
       {open && createPortal(
         <Surface
           ref={panel}
           className={css.pendingPanel}
           role="dialog"
+          tabIndex={-1}
           aria-label={t('pendingProjectsTitle')}
           style={position === null ? undefined : { top: position.top, left: position.left, width: position.width }}
         >
           <div className={css.pendingHead}>
             <span className={css.pendingHeadTitle}>{t('pendingProjectsTitle')}</span>
-            <span className={css.pendingHeadCount}>{items.length}</span>
+            {count > 0 && <span className={css.pendingHeadCount}>{count}</span>}
             <button
               type="button"
               className={clsx(css.iconButton, css.pendingRefresh)}
@@ -177,8 +261,17 @@ export function PendingProjectsAction({ items, refreshing, onRefresh, onOpen }: 
             </button>
           </div>
           {error !== null && <div className={css.pendingError} role="alert">{error}</div>}
-          <div className={css.pendingList} role="list">
-            {items.map(item => (
+          {notice !== null && (
+            <div className={css.pendingMessage}>
+              <span role="status">{t('pendingIgnoredNotice', { name: notice.title })}</span>
+              <button ref={undo} className={clsx(css.gitLink, css.pendingTextAction)} type="button" onClick={() => { restore(notice.workspaceId) }}>
+                {t('pendingUndoIgnore')}
+              </button>
+            </div>
+          )}
+          {count === 0 && <div className={css.pendingMessage}>{t('pendingNoVisible')}</div>}
+          <div className={css.pendingList} role="list" hidden={count === 0}>
+            {visible.map(item => (
               <div key={item.workspaceId} role="listitem" className={css.pendingItem}>
                 <button
                   type="button"
@@ -214,9 +307,59 @@ export function PendingProjectsAction({ items, refreshing, onRefresh, onOpen }: 
                     </span>
                   </span>
                 </button>
+                <Menu
+                  open={menuId === item.workspaceId}
+                  onClose={() => { setMenuId(null) }}
+                  items={[{ id: 'ignore', label: t('pendingIgnoreWorkspace') }]}
+                  onSelect={() => {
+                    setMenuId(null)
+                    if (updateIgnored(item.workspaceId, true)) setLastIgnored(item)
+                  }}
+                  align="end"
+                  portal
+                  compact
+                  autoFocus
+                  listClassName={css.pendingMenu}
+                  anchor={(
+                    <button
+                      type="button"
+                      className={clsx(css.iconButton, css.pendingRowAction)}
+                      aria-label={t('pendingWorkspaceActions', { name: item.title })}
+                      aria-haspopup="menu"
+                      aria-expanded={menuId === item.workspaceId}
+                      disabled={openingId === item.workspaceId}
+                      onClick={() => { setMenuId(id => id === item.workspaceId ? null : item.workspaceId) }}
+                    >
+                      <IconEllipsisOutlineRegular size={16} />
+                    </button>
+                  )}
+                />
               </div>
             ))}
           </div>
+          {ignored.length > 0 && (
+            <details className={css.pendingIgnored}>
+              <summary>{t('pendingIgnored', { count: ignored.length })}</summary>
+              <ul className={css.pendingIgnoredList}>
+                {ignored.map(workspace => {
+                  const name = workspace.title || pathLabel(workspace.path)
+                  return (
+                    <li key={workspace.workspaceId} className={css.pendingIgnoredRow}>
+                      <span title={workspace.path}>{name}</span>
+                      <button
+                        type="button"
+                        className={clsx(css.gitLink, css.pendingTextAction)}
+                        aria-label={t('pendingRestoreWorkspace', { name })}
+                        onClick={() => { restore(workspace.workspaceId) }}
+                      >
+                        {t('pendingRestore')}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </details>
+          )}
         </Surface>,
         document.body,
       )}

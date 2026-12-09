@@ -13,6 +13,12 @@
  * joined onto the cwd.
  */
 
+/** File or directory name for display, falling back to the original path for a root. */
+export function pathLabel(path: string): string {
+  const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/)
+  return parts[parts.length - 1] || path
+}
+
 /**
  * Mirror of the host's absolute-path notion (see fs-tree.requireAbsolute):
  * POSIX roots, Windows drive letters, and Windows UNC network shares in

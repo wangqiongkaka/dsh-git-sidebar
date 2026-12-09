@@ -1240,6 +1240,10 @@
   }
 }
 
+.pendingTrigger:not(:has(.pendingTriggerCount)) .pendingTriggerIcon {
+  color: currentColor;
+}
+
 .pendingPanel {
   position: fixed;
   z-index: 1100;
@@ -1320,8 +1324,75 @@
   scrollbar-width: thin;
 }
 
+.pendingList[hidden] {
+  display: none;
+}
+
 .pendingItem {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pendingRowAction {
+  width: 34px;
+  height: 34px;
+}
+
+.pendingMenu {
+  /* The portaled row menu must sit above the pending dialog. */
+  z-index: 1101;
+}
+
+.pendingMessage,
+.pendingIgnoredRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px;
+  min-height: 34px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.pendingMessage > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pendingTextAction {
+  flex: none;
+  min-height: 34px;
+  padding-inline: 4px;
+  white-space: nowrap;
+}
+
+.pendingIgnored {
+  flex: none;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+  margin-top: 6px;
+  font: var(--dsw-font-xxs-12);
+}
+
+.pendingIgnored > summary {
+  width: fit-content;
+  padding: 10px 8px;
+  cursor: pointer;
+}
+
+.pendingIgnoredList {
+  margin: 0;
+  padding: 0;
+  max-height: min(136px, 28dvh);
+  overflow-y: auto;
+}
+
+.pendingIgnoredRow > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pendingRow {

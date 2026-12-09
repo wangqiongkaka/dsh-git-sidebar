@@ -18,6 +18,11 @@ export interface PendingProjectItem {
 }
 export interface PendingProjectsActionProps {
     items: readonly PendingProjectItem[];
+    workspaces: readonly {
+        workspaceId: string;
+        title?: string;
+        path: string;
+    }[];
     refreshing: boolean;
     onRefresh: () => void;
     onOpen: (item: PendingProjectItem) => Promise<void> | void;
@@ -31,4 +36,4 @@ export interface PendingProjectsActionProps {
 export declare function pickWorkspaceSession<T extends WorkspaceSessionCandidate>(workspace: {
     sessionIds: readonly string[];
 }, byId: Readonly<Record<string, T | undefined>>, currentSessionId?: string): T | undefined;
-export declare function PendingProjectsAction({ items, refreshing, onRefresh, onOpen }: PendingProjectsActionProps): import("react").JSX.Element | null;
+export declare function PendingProjectsAction({ items, workspaces, refreshing, onRefresh, onOpen }: PendingProjectsActionProps): import("react").JSX.Element | null;
