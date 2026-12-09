@@ -17,6 +17,7 @@ import { PendingProjectsAction, pickWorkspaceSession, type PendingProjectItem } 
 import { api, onGitMutated, type GitWorkspacePending } from './api.ts'
 import { attachLocale, en, LOCALE_NS, t, zh } from './locales.ts'
 import { parseDiffAddress, diffTitle } from './navigation.ts'
+import { pathLabel } from './paths.ts'
 import type { SidebarDiffRef } from './state.ts'
 import css from './sidebar.module.css'
 
@@ -31,11 +32,6 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 }
 
 export const inject = ['slots', 'locale', 'sidebarRightTabs', 'sessions', 'workspaces', 'uiWorkspace']
-
-function pathLabel(path: string): string {
-  const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/)
-  return parts[parts.length - 1] || path
-}
 
 function sessionDirectory(session: { cwd?: string; projectionValues?: object } | undefined): string | undefined {
   const values = session?.projectionValues
@@ -335,7 +331,15 @@ export function apply(ctx: Context): void {
       const created = await ctx.sessions.create({ workspaceId: workspace.workspaceId })
       ctx.uiWorkspace.openSession(created)
     }
-    return <PendingProjectsAction items={items} refreshing={refreshing} onRefresh={refreshPending} onOpen={openProjectSession} />
+    return (
+      <PendingProjectsAction
+        items={items}
+        workspaces={workspaceItems}
+        refreshing={refreshing}
+        onRefresh={refreshPending}
+        onOpen={openProjectSession}
+      />
+    )
   }
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
     { name: 'sidebar.right.pane.tab', key: 'dsh-git-sidebar' }, GitBody,

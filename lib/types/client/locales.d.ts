@@ -219,6 +219,15 @@ export declare const zh: {
     pendingUncommitted: string;
     pendingUnpushed: string;
     pendingNewSession: string;
+    pendingWorkspaceActions: string;
+    pendingIgnoreWorkspace: string;
+    pendingIgnoredNotice: string;
+    pendingUndoIgnore: string;
+    pendingIgnored: string;
+    pendingRestore: string;
+    pendingRestoreWorkspace: string;
+    pendingNoVisible: string;
+    pendingIgnoreSaveFailed: string;
 };
 export declare const en: {
     git: string;
@@ -440,6 +449,15 @@ export declare const en: {
     pendingUncommitted: string;
     pendingUnpushed: string;
     pendingNewSession: string;
+    pendingWorkspaceActions: string;
+    pendingIgnoreWorkspace: string;
+    pendingIgnoredNotice: string;
+    pendingUndoIgnore: string;
+    pendingIgnored: string;
+    pendingRestore: string;
+    pendingRestoreWorkspace: string;
+    pendingNoVisible: string;
+    pendingIgnoreSaveFailed: string;
 };
 export declare const LOCALE_NS = "gitSidebar";
 /**

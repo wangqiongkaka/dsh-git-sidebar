@@ -219,6 +219,15 @@ export const zh = {
   pendingUncommitted: '{count} 未提交',
   pendingUnpushed: '↑{count} 未推送',
   pendingNewSession: '新建会话',
+  pendingWorkspaceActions: '{name} 的操作',
+  pendingIgnoreWorkspace: '忽略此工作区',
+  pendingIgnoredNotice: '已忽略 {name}',
+  pendingUndoIgnore: '撤销',
+  pendingIgnored: '已忽略（{count}）',
+  pendingRestore: '恢复提醒',
+  pendingRestoreWorkspace: '恢复 {name} 的提醒',
+  pendingNoVisible: '没有未忽略的待办',
+  pendingIgnoreSaveFailed: '无法保存提醒偏好，请检查浏览器是否允许本站存储后重试。',
 }
 export const en = {
   git: 'Source Control',
@@ -440,6 +449,15 @@ export const en = {
   pendingUncommitted: '{count} uncommitted',
   pendingUnpushed: '↑{count} unpushed',
   pendingNewSession: 'New session',
+  pendingWorkspaceActions: 'Actions for {name}',
+  pendingIgnoreWorkspace: 'Ignore this workspace',
+  pendingIgnoredNotice: 'Ignored {name}',
+  pendingUndoIgnore: 'Undo',
+  pendingIgnored: 'Ignored ({count})',
+  pendingRestore: 'Restore reminders',
+  pendingRestoreWorkspace: 'Restore reminders for {name}',
+  pendingNoVisible: 'No unignored pending changes',
+  pendingIgnoreSaveFailed: 'Could not save reminder preferences. Allow site storage and try again.',
 }
 export const LOCALE_NS = 'gitSidebar'
 

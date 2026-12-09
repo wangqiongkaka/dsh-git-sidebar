@@ -309,14 +309,26 @@ describe('header pending projects action', () => {
     expect(headerRegistration).toMatchObject({ name: 'conversation.session.header.actions', id: 'dsh-git-sidebar/pending-projects', order: 20 })
     const host = document.createElement('div')
     document.body.append(host)
-    const root = createRoot(host)
-    try {
+    let root = createRoot(host)
+    const render = (sessionId: string) => act(() => {
+      root.render(createElement(headerAction!, {
+        sessionId,
+        useSessions: (select: (state: { byId: typeof byId }) => unknown) => select({ byId }),
+      }))
+    })
+    const action = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+    const openDialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!
+    const ignore = (name: string) => {
+      act(() => { action(`${name} 的操作`).click() })
+      const item = document.querySelector<HTMLButtonElement>('[role="menuitem"]')!
+      expect(item.textContent).toContain('忽略此工作区')
       act(() => {
-        root.render(createElement(headerAction!, {
-          sessionId: 'cur-b',
-          useSessions: (select: (state: { byId: typeof byId }) => unknown) => select({ byId }),
-        }))
+        item.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+        item.click()
       })
+    }
+    try {
+      render('cur-b')
       await vi.waitFor(() => {
         expect(host.querySelector('button')?.textContent).toContain('待提交/推送')
       })
@@ -338,7 +350,7 @@ describe('header pending projects action', () => {
       expect(dialog.textContent).not.toContain('Clean Project')
 
       // Clicking Project A opens its most recently updated non-subagent, non-blank session and closes the popover.
-      const rows = [...dialog.querySelectorAll<HTMLButtonElement>('[role="listitem"] button')]
+      const rows = [...dialog.querySelectorAll<HTMLButtonElement>('[role="listitem"] > button')]
       await act(async () => { rows[0]!.click() })
       expect(opened).toEqual(['recent-a'])
       expect(document.querySelector('[role="dialog"]')).toBeNull()
@@ -346,7 +358,7 @@ describe('header pending projects action', () => {
       // Clicking Empty Project creates a new session in that workspace and opens it.
       act(() => { trigger.click() })
       const reopened = document.querySelector<HTMLElement>('[role="dialog"]')!
-      await act(async () => { reopened.querySelectorAll<HTMLButtonElement>('[role="listitem"] button')[2]!.click() })
+      await act(async () => { reopened.querySelectorAll<HTMLButtonElement>('[role="listitem"] > button')[2]!.click() })
       expect(createSession).toHaveBeenCalledWith({ workspaceId: 'ws-empty' })
       expect(opened).toEqual(['recent-a', 'new:ws-empty'])
 
@@ -356,13 +368,51 @@ describe('header pending projects action', () => {
       act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
       expect(document.querySelector('[role="dialog"]')).toBeNull()
 
-      // When all projects become clean/pushed, the header trigger hides completely.
-      pendingItems = []
       act(() => { trigger.click() })
-      await vi.waitFor(() => { expect(host.querySelector('button')).toBeNull() })
+      act(() => { action('Project A 的操作').click() })
+      act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })) })
+      expect(document.querySelector('[role="menuitem"]')).toBeNull()
+      expect(openDialog()).not.toBeNull()
+
+      ignore('Project A')
+      expect(opened).toEqual(['recent-a', 'new:ws-empty'])
+      expect(trigger.getAttribute('aria-label')).toMatch(/^2 /)
+      expect(openDialog().querySelector('[role="list"]')?.textContent).not.toContain('Project A')
+      expect(openDialog().querySelector('[role="list"]')?.textContent).toContain('Project B')
+      expect(openDialog().querySelector('[role="status"]')?.textContent).toBe('已忽略 Project A')
+      expect(openDialog().querySelector('details')?.open).toBe(false)
+      expect(document.activeElement?.textContent).toBe('撤销')
+      await act(async () => { (document.activeElement as HTMLButtonElement).click() })
+      expect(trigger.getAttribute('aria-label')).toMatch(/^3 /)
+
+      // When the last item is ignored, reopening on another session retains the recovery entry.
+      pendingItems = pendingItems.slice(0, 1)
+      await act(async () => { action('刷新').click() })
+      ignore('Project A')
+      expect(trigger.textContent).toBe('待提交/推送')
+      expect(openDialog().textContent).toContain('没有未忽略的待办')
+      act(() => { root.unmount() })
+      root = createRoot(host)
+      render('s-clean')
+      await act(async () => { action('待提交/推送').click() })
+      expect(openDialog().querySelector('details')?.open).toBe(false)
+      expect(openDialog().querySelector('[role="list"]')?.textContent).not.toContain('Project A')
+      act(() => { openDialog().querySelector('summary')!.click() })
+      await act(async () => { action('恢复 Project A 的提醒').click() })
+      expect(openDialog().querySelector('[role="list"]')?.textContent).toContain('Project A')
+      expect(openDialog().querySelector('details')).toBeNull()
+
+      // An ignored workspace that is already clean can still be restored without showing a pending row.
+      ignore('Project A')
+      pendingItems = []
+      await act(async () => { action('刷新').click() })
+      act(() => { openDialog().querySelector('summary')!.click() })
+      await act(async () => { action('恢复 Project A 的提醒').click() })
+      expect(host.querySelector('button')).toBeNull()
       expect(pendingSpy).toHaveBeenCalled()
     } finally {
       act(() => { root.unmount() })
+      localStorage.removeItem('dsh-git-sidebar:pending-ignored-workspaces')
       host.remove()
     }
   })

@@ -12,6 +12,8 @@
  * fails loudly in the host's requireAbsolute instead of being silently
  * joined onto the cwd.
  */
+/** File or directory name for display, falling back to the original path for a root. */
+export declare function pathLabel(path: string): string;
 /**
  * Mirror of the host's absolute-path notion (see fs-tree.requireAbsolute):
  * POSIX roots, Windows drive letters, and Windows UNC network shares in
