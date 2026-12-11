@@ -28,6 +28,8 @@
 
 本插件需要宿主提供 `connection.fetch.register`、`Regular` 图标导出，`sidebarRightTabs`、`sidebar.right.pane.tab` 接口，以及打开 Worktree 时使用的 `workspaces.create`、`sessions.create` 和 `uiWorkspace.openSession`，以及删除 Worktree 时使用的 `workspaces.delete`。宿主的 `workingDirectory` 服务及会话列表中的 `workingDirectory` 投影为可选，缺少时按会话原始目录工作。开发依赖来自 npm 上的 `@deepseek-ai` 包（`0.2.2-rc.3` 与 `cordis 4.0.4`），无需相邻的宿主源码检出。
 
+`lib/` 是本地构建产物，不提交到 Git。请先构建再打包安装；不要直接从 Git 仓库地址安装，仓库不包含运行产物。
+
 在插件目录安装依赖并打包：
 
 ```sh
