@@ -703,7 +703,7 @@
 
 .gitWorktreeCreate {
   display: grid;
-  grid-template-columns: minmax(110px, 0.7fr) minmax(160px, 1.3fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   align-items: center;
   margin-bottom: 12px;
@@ -711,6 +711,7 @@
 
 .gitWorktreeHint {
   margin: 0 0 12px;
+  overflow-wrap: anywhere;
   color: var(--dsw-alias-label-tertiary);
   font: var(--dsw-font-xxs-12);
 }
@@ -775,9 +776,9 @@
   white-space: nowrap;
 }
 
-.gitWorktreeCreate {
-    grid-template-columns: 1fr;
-  }
+.gitWorktreeCreate ~ .gitError {
+  overflow-wrap: anywhere;
+}
 
 .gitCommit {
   position: sticky;

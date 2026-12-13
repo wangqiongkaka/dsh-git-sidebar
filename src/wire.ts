@@ -13,6 +13,8 @@ export type SidebarErrorCode =
   | 'method-error'
   | 'fs-error'
   | 'git-error'
+  | 'worktree-fetch'
+  | 'worktree-fetch-cached'
   | 'internal'
 
 /** One API failure with its wire code and HTTP status. */

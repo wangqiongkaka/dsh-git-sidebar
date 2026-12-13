@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
-import { api, type GitBranchOverview, type GitLogEntry, type GitStashEntry, type GitStatusResult, type GitTagEntry } from '../src/client/api.ts'
+import { api, SidebarApiError, type GitBranchOverview, type GitLogEntry, type GitStashEntry, type GitStatusResult, type GitTagEntry } from '../src/client/api.ts'
 import { changeTree, GitView, listPathParts, previewNames, resetViewMemory } from '../src/client/GitView.tsx'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
@@ -87,6 +87,8 @@ beforeEach(() => {
   vi.spyOn(api, 'gitBranch').mockResolvedValue({ current: 'main', names: ['main'] })
   vi.spyOn(api, 'gitLog').mockResolvedValue([])
   vi.spyOn(api, 'gitWorktrees').mockResolvedValue({ entries: [], pathPrefix: '' })
+  vi.spyOn(api, 'gitWorktreeBases').mockResolvedValue({ remotes: [] })
+  vi.spyOn(api, 'worktreeSetup').mockResolvedValue({ command: '', repository: 'test' })
   vi.spyOn(api, 'gitOperation').mockResolvedValue({ operation: null })
   vi.spyOn(api, 'gitDiscardAll').mockResolvedValue({ ok: true })
   vi.spyOn(api, 'gitStashList').mockResolvedValue({ entries: stashStack })
@@ -1294,6 +1296,63 @@ describe('GitView branch manager', () => {
 })
 
 describe('GitView worktree', () => {
+  it('keeps the remote selection and draft on fetch failure and requires an explicit cached creation', async () => {
+    vi.mocked(api.gitWorktreeBases).mockResolvedValue({ remotes: ['origin/trunk', 'origin/topic'], defaultRemote: 'origin/trunk' })
+    vi.mocked(api.gitBranch).mockResolvedValue({ current: 'main', names: ['main', 'origin/topic'] })
+    const add = vi.spyOn(api, 'gitWorktreeAdd').mockRejectedValueOnce(new SidebarApiError('worktree-fetch-cached', 'offline'))
+      .mockResolvedValue({ path: '/repo-wt/task' })
+    const open = vi.fn(async () => {})
+    const { container, root } = renderGitView('/repo', open)
+    try {
+      await flush()
+      openMoreMenu()
+      act(() => { labelledButton('Git worktrees…', 'Git Worktree…').click() })
+      await flush()
+      const base = document.querySelector<HTMLSelectElement>('select[aria-label="Base branch"],select[aria-label="基准分支"]')!
+      expect(base.value).toBe('refs/remotes/origin/trunk')
+      expect([...base.options].map(option => option.value)).toContain('refs/heads/origin/topic')
+      act(() => { base.value = 'refs/remotes/origin/topic'; base.dispatchEvent(new Event('change', { bubbles: true })) })
+      const input = document.querySelector<HTMLInputElement>('input[aria-label="New branch name"], input[aria-label="新分支名称"]')!
+      typeInto(input, 'task')
+      await act(async () => { window.dispatchEvent(new Event('focus')) })
+      await act(async () => { labelledButton('Create', '新建').click() })
+      expect(add).toHaveBeenCalledTimes(1)
+      expect(add).toHaveBeenLastCalledWith(expect.anything(), 'task', 'task', 'refs/remotes/origin/topic', undefined)
+      expect(open).not.toHaveBeenCalled()
+      expect(input.value).toBe('task')
+      expect(base.value).toBe('refs/remotes/origin/topic')
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain('offline')
+      await act(async () => { labelledButton('Create from cache', '使用缓存创建').click() })
+      expect(add).toHaveBeenLastCalledWith(expect.anything(), 'task', 'task', 'refs/remotes/origin/topic', true)
+      expect(open).toHaveBeenCalledWith('/repo-wt/task')
+    } finally {
+      act(() => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('retries without offering a missing cache', async () => {
+    vi.mocked(api.gitWorktreeBases).mockResolvedValue({ remotes: ['origin/main'], defaultRemote: 'origin/main' })
+    const add = vi.spyOn(api, 'gitWorktreeAdd').mockRejectedValueOnce(new SidebarApiError('worktree-fetch', 'offline'))
+      .mockResolvedValue({ path: '/wt' })
+    const { container, root } = renderGitView()
+    try {
+      await flush()
+      openMoreMenu()
+      act(() => { labelledButton('Git worktrees…', 'Git Worktree…').click() })
+      await flush()
+      typeInto(document.querySelector<HTMLInputElement>('input[aria-label="New branch name"], input[aria-label="新分支名称"]')!, 'task')
+      await act(async () => { labelledButton('Create', '新建').click() })
+      expect(document.body.textContent).not.toMatch(/Create from cache|使用缓存创建/)
+      await act(async () => { labelledButton('Retry fetch and create', '重试 Fetch 并创建').click() })
+      expect(add).toHaveBeenCalledTimes(2)
+      expect(add.mock.calls[1]).toEqual(add.mock.calls[0])
+    } finally {
+      act(() => { root.unmount() })
+      container.remove()
+    }
+  })
+
   // WHY: creating a Worktree is only useful once a conversation runs inside it;
   // the session must open on the path the host resolved, not the typed one.
   it('switches the current session to the new worktree after creating it', async () => {
@@ -1304,11 +1363,12 @@ describe('GitView worktree', () => {
       await flush()
       openMoreMenu()
       act(() => { labelledButton('Git worktrees…', 'Git Worktree…').click() })
+      await flush()
       typeInto(document.querySelector<HTMLInputElement>('input[aria-label="New branch name"], input[aria-label="新分支名称"]')!, 'feat-x')
       await act(async () => { labelledButton('Create', '新建').click(); await Promise.resolve() })
       await flush()
 
-      expect(add).toHaveBeenCalledWith({ sessionId: 'session-1', cwd: '/repo' }, 'feat-x', 'feat-x', 'main')
+      expect(add).toHaveBeenCalledWith({ sessionId: 'session-1', cwd: '/repo' }, 'feat-x', 'feat-x', 'refs/heads/main', undefined)
       expect(open).toHaveBeenCalledWith('/real/repo-worktrees/feat-x')
       expect(document.querySelector('input[aria-label="New branch name"], input[aria-label="新分支名称"]')).toBeNull()
     } finally {

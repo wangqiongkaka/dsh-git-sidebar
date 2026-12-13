@@ -5,16 +5,21 @@ import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { alignDiffLines, parseUnifiedDiff } from '../src/client/DiffView.tsx'
 import { defaultWorktreeDraft } from '../src/client/GitView.tsx'
-import { worktreeSetup, saveWorktreeSetup, addWorktree, linkedWorktreeMain, removeWorktree, branchDelete, branchDeleteRemote, branchOverview, branchPrune, branches, createTag, deleteTag, discard, discardAll, fastForward, parseLogLines, parsePorcelainZ, pushTag, rebase, resetToUpstream, stash, stashList, stashPop, status, tags, wipCommit, wipUndo, workspacePending } from '../src/git.ts'
+import { worktreeBases, worktreeSetup, saveWorktreeSetup, addWorktree, linkedWorktreeMain, removeWorktree, branchDelete, branchDeleteRemote, branchOverview, branchPrune, branches, createTag, deleteTag, discard, discardAll, fastForward, parseLogLines, parsePorcelainZ, pushTag, rebase, resetToUpstream, stash, stashList, stashPop, status, tags, wipCommit, wipUndo, workspacePending } from '../src/git.ts'
 
 describe('git worktree defaults', () => {
-  it('creates a new branch draft based on the current branch', () => {
+  it('defaults to the current local branch without a remote', () => {
     expect(defaultWorktreeDraft('feat/current', '/repo-worktrees/')).toEqual({
       createNew: true,
       newBranch: '',
-      base: 'feat/current',
+      base: 'refs/heads/feat/current',
       path: '/repo-worktrees/new-branch',
     })
+  })
+
+  it('prefers the remote default over the current branch', () => {
+    expect(defaultWorktreeDraft('topic', '/wt/', 'upstream/trunk').base).toBe('refs/remotes/upstream/trunk')
+    expect(defaultWorktreeDraft('topic', '/wt/', null).base).toBe('')
   })
 
   it('uses HEAD as the base for a detached checkout', () => {
@@ -191,6 +196,63 @@ describe('discard all changes', () => {
     if (result.status !== 0) throw new Error(result.stderr || `git ${args[0] ?? ''} failed`)
     return result.stdout
   }
+
+  it('fetches the chosen remote tip at creation, isolating local commits, tracking and edits', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-worktree-base-'))
+    const repo = join(dir, 'local')
+    const remote = join(dir, 'remote')
+    try {
+      gitRun(dir, ['init', '-b', 'trunk', remote])
+      gitRun(remote, ['commit', '--allow-empty', '-m', 'base'])
+      gitRun(remote, ['branch', 'main'])
+      expect(await worktreeBases(remote)).toEqual({ remotes: [] })
+      gitRun(dir, ['clone', '-o', 'upstream', remote, repo])
+      gitRun(repo, ['commit', '--allow-empty', '-m', 'local only'])
+      gitRun(repo, ['branch', 'upstream/trunk'])
+      writeFileSync(join(repo, 'dirty'), 'untouched')
+      const localTip = gitRun(repo, ['rev-parse', 'HEAD'])
+      gitRun(remote, ['branch', 'release/v1'])
+      expect(await worktreeBases(repo)).toMatchObject({
+        defaultRemote: 'upstream/trunk', remotes: ['upstream/main', 'upstream/release/v1', 'upstream/trunk'],
+      })
+      gitRun(remote, ['commit', '--allow-empty', '-m', 'new tip'])
+      const path = await addWorktree(repo, '../wt', 'new-task', 'refs/remotes/upstream/trunk')
+      expect(gitRun(path, ['rev-parse', 'HEAD'])).toBe(gitRun(remote, ['rev-parse', 'HEAD']))
+      expect(gitRun(path, ['for-each-ref', '--format=%(upstream)', 'refs/heads/new-task']).trim()).toBe('')
+      expect(gitRun(repo, ['rev-parse', 'HEAD'])).toBe(localTip)
+      expect(readFileSync(join(repo, 'dirty'), 'utf8')).toBe('untouched')
+      expect(existsSync(join(path, 'dirty'))).toBe(false)
+      const other = await addWorktree(repo, '../other', 'other-task', 'refs/remotes/upstream/release/v1')
+      expect(gitRun(other, ['rev-parse', 'HEAD'])).toBe(gitRun(remote, ['rev-parse', 'release/v1']))
+      const local = await addWorktree(repo, '../local-task', 'local-task', 'refs/heads/upstream/trunk')
+      expect(gitRun(local, ['rev-parse', 'HEAD'])).toBe(localTip)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('never silently uses stale remote refs and distinguishes missing caches', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-worktree-cache-'))
+    const repo = join(dir, 'local')
+    try {
+      gitRun(dir, ['init', '-b', 'main', 'remote'])
+      gitRun(join(dir, 'remote'), ['commit', '--allow-empty', '-m', 'base'])
+      gitRun(dir, ['clone', 'remote', 'local'])
+      gitRun(repo, ['remote', 'set-url', 'origin', join(dir, 'offline')])
+      expect(await worktreeBases(repo)).toMatchObject({ defaultRemote: 'origin/main', remotes: ['origin/main'] })
+      await expect(addWorktree(repo, '../wt', 'task', 'refs/remotes/origin/main')).rejects.toMatchObject({ code: 'worktree-fetch-cached' })
+      await expect(addWorktree(repo, '../wt', 'task', 'refs/remotes/origin/missing')).rejects.toMatchObject({ code: 'worktree-fetch' })
+      expect(existsSync(join(dir, 'wt'))).toBe(false)
+      expect((await branches(repo)).names).not.toContain('task')
+      const cached = await addWorktree(repo, '../wt', 'task', 'refs/remotes/origin/main', true)
+      expect(gitRun(cached, ['rev-parse', 'HEAD'])).toBe(gitRun(repo, ['rev-parse', 'origin/main']))
+      gitRun(repo, ['branch', 'existing'])
+      const existing = await addWorktree(repo, '../existing', 'existing')
+      expect(gitRun(existing, ['branch', '--show-current']).trim()).toBe('existing')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 
   // WHY: the new session is matched by cwd, which DSH stores as a realpath;
   // a relative or symlinked path would open a duplicate session.

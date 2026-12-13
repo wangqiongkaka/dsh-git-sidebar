@@ -14,7 +14,7 @@ import {
   IconSendOutlineRegular, IconTrashOutlineRegular, Input, Menu, Modal, Tooltip, writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { GitBranchEntry, GitBranchOverview, GitLogEntry, GitOperation, GitStashEntry, GitStatusEntry, GitStatusResult, GitTagEntry, GitWorktree, SessionScope } from './api.ts'
-import { api } from './api.ts'
+import { api, SidebarApiError } from './api.ts'
 import { ElasticScroll } from './ElasticScroll.tsx'
 import { layoutGraph, type GraphRow } from './graph.ts'
 import { relativeTo } from './paths.ts'
@@ -232,12 +232,15 @@ const LOAD_MORE_THRESHOLD = 48
 const AUTO_REFRESH_MS = 5000
 const AUTO_FETCH_MS = 30_000
 
-/** Start a worktree draft on a new branch based on the current branch. */
-export function defaultWorktreeDraft(currentBranch: string, pathPrefix: string) {
+function localBase(branch: string) {
+  return branch === 'HEAD' || branch === '' ? branch : `refs/heads/${branch}`
+}
+
+export function defaultWorktreeDraft(currentBranch: string, pathPrefix: string, defaultRemote?: string | null) {
   return {
     createNew: true,
     newBranch: '',
-    base: currentBranch,
+    base: defaultRemote === undefined ? localBase(currentBranch) : defaultRemote ? `refs/remotes/${defaultRemote}` : '',
     path: `${pathPrefix}new-branch`,
   } as const
 }
@@ -297,12 +300,28 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
   const [worktreeBranch, setWorktreeBranch] = useState('')
   const [worktreePath, setWorktreePath] = useState('')
   const [worktreePathPrefix, setWorktreePathPrefix] = useState(snapshot?.worktreePathPrefix ?? '')
-  // A checked-out branch cannot be attached to a second worktree, so the draft
-  // creates a new branch and uses the current branch as its base.
   const [worktreeCreateNew, setWorktreeCreateNew] = useState<boolean>(INITIAL_WORKTREE_DRAFT.createNew)
   const [worktreeNewBranch, setWorktreeNewBranch] = useState<string>(INITIAL_WORKTREE_DRAFT.newBranch)
-  const [worktreeBase, setWorktreeBase] = useState(INITIAL_WORKTREE_DRAFT.base)
+  const [selectedBase, setWorktreeBase] = useState('')
+  const worktreeBase = selectedBase.startsWith('refs/heads/') && !branchNames.includes(selectedBase.slice('refs/heads/'.length)) ? '' : selectedBase
+  const worktreeBaseName = worktreeBase.replace(/^refs\/(heads|remotes)\//, '')
+  const [remoteBases, setRemoteBases] = useState<string[]>()
+  const [fetchFailure, setFetchFailure] = useState<SidebarApiError>()
   const [worktreeError, setWorktreeError] = useState<string | null>(null)
+  useEffect(() => {
+    if (!worktreeOpen) return
+    let active = true
+    void api.gitWorktreeBases(scope).then(({ remotes, defaultRemote }) => {
+      if (!active) return
+      setRemoteBases(remotes)
+      const draft = defaultWorktreeDraft(status?.branch ?? 'HEAD', worktreePathPrefix, defaultRemote)
+      // A manual choice made while looking up the remote always wins.
+      setWorktreeBase(base => base || draft.base)
+    }, error => {
+      if (active) { setRemoteBases([]); setWorktreeError(String(error)) }
+    })
+    return () => { active = false }
+  }, [scope.sessionId, scope.cwd, worktreeOpen])
   const [worktreeMerge, setWorktreeMerge] = useState<GitWorktree | null>(null)
   const [worktreeTarget, setWorktreeTarget] = useState('')
   const [operation, setOperation] = useState<GitOperation | null>(snapshot?.operation ?? null)
@@ -405,7 +424,6 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
       setStashEntries(stashResult.entries)
       const available = branchResult.names.filter(name => !worktreeResult.entries.some(entry => entry.branch === name))
       setWorktreeBranch(branch => available.includes(branch) ? branch : available[0] ?? '')
-      setWorktreeBase(base => branchResult.names.includes(base) ? base : branchResult.current)
       setWorktreePath(path => path !== '' ? path : `${worktreeResult.pathPrefix}${(available[0] ?? 'new-worktree').replace(/[^\w.-]+/g, '-')}`)
     } catch (reason) {
       if (requestId === refreshId.current) setError(reason instanceof Error ? reason.message : String(reason))
@@ -797,19 +815,25 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
     }
   }
 
-  const addWorktree = async (): Promise<void> => {
+  const addWorktree = async (useCache = false): Promise<void> => {
     const path = worktreePath.trim()
     const branch = worktreeCreateNew ? worktreeNewBranch.trim() : worktreeBranch
-    if (path === '' || branch === '' || busy) return
+    if (path === '' || branch === '' || busy || (worktreeCreateNew && !worktreeBase)) return
     setBusy(true)
+    setFetchFailure(undefined)
     setWorktreeError(null)
     try {
-      const created = await api.gitWorktreeAdd(scope, path, branch, worktreeCreateNew ? worktreeBase : undefined)
+      if (!useCache && worktreeCreateNew && worktreeBase.startsWith('refs/remotes/')) await remoteFetchRef.current?.catch(() => {})
+      const created = await api.gitWorktreeAdd(scope, path, branch, worktreeCreateNew ? worktreeBase : undefined, useCache || undefined)
       setWorktreePath('')
       await refresh()
       await onOpenWorktree(created.path)
       setWorktreeOpen(false)
     } catch (reason) {
+      if (reason instanceof SidebarApiError && (reason.code === 'worktree-fetch' || reason.code === 'worktree-fetch-cached')) {
+        setFetchFailure(reason)
+        return
+      }
       setWorktreeError(reason instanceof Error ? reason.message : String(reason))
       void refresh()
     } finally {
@@ -1198,7 +1222,9 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
               setWorktreeError(null)
               setWorktreeCreateNew(draft.createNew)
               setWorktreeNewBranch(draft.newBranch)
-              setWorktreeBase(draft.base)
+              setWorktreeBase('')
+              setRemoteBases(undefined)
+              setFetchFailure(undefined)
               setWorktreePath(draft.path)
               setWorktreeOpen(true)
             }
@@ -1871,6 +1897,7 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
             disabled={busy}
             onChange={(event) => {
               const value = event.target.value
+              setFetchFailure(undefined)
               setWorktreeCreateNew(value === '__new__')
               if (value !== '__new__') setWorktreeBranch(value)
               setWorktreePath(`${worktreePathPrefix}${(value === '__new__' ? worktreeNewBranch || 'new-branch' : value).replace(/[^\w.-]+/g, '-')}`)
@@ -1893,9 +1920,17 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
                   setWorktreePath(`${worktreePathPrefix}${(event.target.value || 'new-branch').replace(/[^\w.-]+/g, '-')}`)
                 }}
               />
-              <select className={css.gitBranchSelect} aria-label={t('worktreeBase')} value={worktreeBase} disabled={busy} onChange={(event) => { setWorktreeBase(event.target.value) }}>
-                {worktreeBase !== '' && !branchNames.includes(worktreeBase) && <option value={worktreeBase}>{worktreeBase}</option>}
-                {branchNames.map(name => <option key={name} value={name}>{name}</option>)}
+              <select className={css.gitBranchSelect} aria-label={t('worktreeBase')} title={worktreeBaseName} value={worktreeBase} disabled={busy} onChange={(event) => {
+                setWorktreeBase(event.target.value)
+                setFetchFailure(undefined)
+              }}>
+                {!worktreeBase && <option value="" disabled>{t(remoteBases ? 'worktreeChooseBase' : 'loading')}</option>}
+                {!!remoteBases?.length && <optgroup label={t('branchRemoteTab')}>
+                  {remoteBases.map(name => <option key={name} value={`refs/remotes/${name}`}>{name}</option>)}
+                </optgroup>}
+                <optgroup label={t('branchLocalTab')}>
+                  {branchNames.map(name => <option key={name} value={localBase(name)}>{name}</option>)}
+                </optgroup>
               </select>
             </>
           )}
@@ -1907,9 +1942,19 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
             onChange={(event) => { setWorktreePath(event.target.value) }}
           />
           <Button type="submit" size="sm" variant="primary" disabled={busy || (worktreeCreateNew ? worktreeNewBranch.trim() === '' || worktreeBase === '' : worktreeBranch === '') || worktreePath.trim() === ''}>
-            {t('worktreeAdd')}
+            {t(fetchFailure ? 'worktreeRetry' : 'worktreeAdd')}
           </Button>
+          {fetchFailure?.code === 'worktree-fetch-cached' && <Button type="button" size="sm" variant="outline"
+            disabled={busy || !worktreeNewBranch.trim() || !worktreePath.trim()} onClick={() => { void addWorktree(true) }}>
+            {t('worktreeUseCache')}
+          </Button>}
         </form>
+        {fetchFailure ? <div role="alert" className={css.gitError}>
+          {t(fetchFailure.code === 'worktree-fetch-cached' ? 'worktreeCacheWarning' : 'fetchError')}
+          <details><summary>{t('worktreeErrorDetails')}</summary>{fetchFailure.message}</details>
+        </div> : worktreeCreateNew && worktreeBase && <p className={css.gitWorktreeHint}>
+          {t(worktreeBase.startsWith('refs/remotes/') ? 'worktreeFetchHint' : 'worktreeLocalHint', { name: worktreeBaseName })}
+        </p>}
         {!worktreeCreateNew && worktreeBranch === '' && <p className={css.gitWorktreeHint}>{t('worktreeNoBranch')}</p>}
         {worktreeError !== null && <div className={css.gitError}>{worktreeError}</div>}
         {setup !== undefined && <details className={css.review}>

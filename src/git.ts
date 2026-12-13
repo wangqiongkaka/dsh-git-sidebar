@@ -637,10 +637,58 @@ export async function initializeWorktree(path: string, signal?: AbortSignal): Pr
   }
 }
 
-/** Add a linked checkout for an existing branch. */
+/** Query the preferred remote only when opening the dialog. Offline, keep its cached refs. */
+export async function worktreeBases(cwd: string) {
+  const remote = await preferredRemote(cwd)
+  if (!remote) return { remotes: [] as string[] }
+  const [refs, advertised] = await Promise.all([
+    runGit(cwd, ['for-each-ref', '--format=%(refname:strip=2)%09%(symref)', 'refs/remotes']),
+    runGit(cwd, ['ls-remote', '--symref', '--', remote, 'HEAD', 'refs/heads/*'], 5_000).catch(() => null),
+  ])
+  const remotes = new Set<string>()
+  let defaultRemote: string | undefined
+  for (const line of refs.split('\n')) {
+    const [name, target] = line.split('\t')
+    if (!name) continue
+    if (advertised === null && name === `${remote}/HEAD` && target) defaultRemote = target.slice('refs/remotes/'.length)
+    if (!target && (advertised === null || !name.startsWith(`${remote}/`))) remotes.add(name)
+  }
+  for (const line of advertised?.split('\n') ?? []) {
+    const [value, ref] = line.split('\t')
+    if (ref === 'HEAD' && value?.startsWith('ref: refs/heads/')) defaultRemote = `${remote}/${value.slice('ref: refs/heads/'.length)}`
+    if (ref?.startsWith('refs/heads/')) remotes.add(`${remote}/${ref.slice('refs/heads/'.length)}`)
+  }
+  if (!defaultRemote || !remotes.has(defaultRemote)) {
+    defaultRemote = [`${remote}/main`, `${remote}/master`].find(name => remotes.has(name))
+  }
+  // null means a remote exists but its default could not be determined.
+  return { remotes: [...remotes].sort(), defaultRemote: defaultRemote ?? null }
+}
+
+/** Fetch only the chosen branch. Pin its commit so the new branch never tracks the base. */
+async function worktreeRemoteCommit(cwd: string, base: string, useCache: boolean): Promise<string> {
+  const name = base.slice('refs/remotes/'.length)
+  const remotes = (await runGit(cwd, ['remote'])).split('\n').filter(Boolean)
+  const remote = remotes.sort((a, b) => b.length - a.length).find(item => name.startsWith(`${item}/`))
+  if (!remote || name === `${remote}/HEAD`) throw new GitCommandError('invalid remote branch', 'bad-request', 'worktree add')
+  const commit = async () => (await runGit(cwd, ['show-ref', '--verify', '--hash', base])).trim()
+  if (!useCache) {
+    const branch = name.slice(remote.length + 1)
+    try {
+      await runGit(cwd, ['fetch', '--no-tags', '--no-write-fetch-head', '--refmap=', '--', remote, `+refs/heads/${branch}:${base}`], 120_000)
+    } catch (error) {
+      const cached = await commit().catch(() => null)
+      throw new GitCommandError(error instanceof Error ? error.message : String(error), cached ? 'worktree-fetch-cached' : 'worktree-fetch', 'fetch')
+    }
+  }
+  return commit()
+}
+
 /** Returns the canonical absolute path, matching how DSH stores workspace and session cwd. */
-export async function addWorktree(cwd: string, path: string, branch: string, base?: string): Promise<string> {
-  await runGit(cwd, ['worktree', 'add', ...(base === undefined ? [] : ['-b', branch]), '--', path, base ?? branch])
+export async function addWorktree(cwd: string, path: string, branch: string, base?: string, useCache = false): Promise<string> {
+  const remote = base !== undefined && base.startsWith('refs/remotes/')
+  const start = remote ? await worktreeRemoteCommit(cwd, base, useCache) : base ?? branch
+  await runGit(cwd, ['worktree', 'add', ...(remote ? ['--no-track'] : []), ...(base === undefined ? [] : ['-b', branch]), '--', path, start])
   const created = realpathSync(resolve(cwd, path))
   await initializeWorktree(created)
   return created

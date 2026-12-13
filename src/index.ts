@@ -45,14 +45,17 @@ function requireStashRef(payload: unknown): string {
  *  an opaque git error. */
 export function requireTagName(payload: unknown): string {
   const name = requireString(payload, 'name')
-  const invalid = /^[-./]/.test(name)
+  if (invalidRefName(name)) throw new SidebarError('bad-request', 'invalid tag name')
+  return name
+}
+
+function invalidRefName(name: string): boolean {
+  return /^[-./]/.test(name)
     || /[\s~^:?*[\\\x00-\x1f\x7f]/.test(name)
     || name.includes('..')
     || name.includes('@{')
     || name.includes('//')
     || /(\/|\.|\.lock)$/.test(name)
-  if (invalid) throw new SidebarError('bad-request', 'invalid tag name')
-  return name
 }
 
 /** The full 40-char hash the history rows carry; anything else is a caller bug. */
@@ -371,10 +374,25 @@ export function buildApi(
       }
       return git.worktreeSetup(cwd)
     },
+    'git.worktree-bases': async payload => git.worktreeBases(cwdOf(payload).cwd),
     'git.worktree-add': async (payload) => {
       const { cwd } = cwdOf(payload)
-      const record = payload as { base?: unknown }
-      return { path: await git.addWorktree(cwd, requireString(payload, 'path'), requireRevision(payload, 'branch'), record.base === undefined ? undefined : requireRevision(payload, 'base')) }
+      const { base, useCache } = payload as { base?: unknown; useCache?: unknown }
+      const revision = base === undefined ? undefined : requireRevision(payload, 'base')
+      if (revision?.startsWith('refs/remotes/') && (invalidRefName(revision.slice('refs/remotes/'.length)) || revision.includes('/.') || revision.includes('.lock/'))) {
+        throw new SidebarError('bad-request', 'invalid remote branch')
+      }
+      if (useCache !== undefined && (typeof useCache !== 'boolean' || !revision?.startsWith('refs/remotes/'))) {
+        throw new SidebarError('bad-request', 'invalid cache option')
+      }
+      try {
+        return { path: await git.addWorktree(cwd, requireString(payload, 'path'), requireRevision(payload, 'branch'), revision, useCache) }
+      } catch (error) {
+        if (error instanceof git.GitCommandError && (error.code === 'worktree-fetch' || error.code === 'worktree-fetch-cached' || error.code === 'bad-request')) {
+          throw new SidebarError(error.code, error.message)
+        }
+        throw error
+      }
     },
     'git.worktree-merge': async (payload) => {
       const { cwd } = cwdOf(payload)

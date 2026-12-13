@@ -252,8 +252,10 @@ export const api = {
   sendReview: (sessionId: string, token: string, text: string) => call<{ ok: true }>('git.review-send', { sessionId, token, text }),
   worktreeSetup: (sessionId: string, command?: string, repository?: string) =>
     call<{ command: string; repository: string }>('git.worktree-setup', { sessionId, command, repository }),
-  gitWorktreeAdd: (scope: SessionScope, path: string, branch: string, base?: string) =>
-    call<{ path: string }>('git.worktree-add', scopePayload(scope, { path, branch, ...(base === undefined ? {} : { base }) })),
+  gitWorktreeBases: (scope: SessionScope) =>
+    call<{ remotes: string[]; defaultRemote?: string | null }>('git.worktree-bases', scopePayload(scope, {})),
+  gitWorktreeAdd: (scope: SessionScope, path: string, branch: string, base?: string, useCache?: boolean) =>
+    call<{ path: string }>('git.worktree-add', scopePayload(scope, { path, branch, base, useCache })),
   gitWorktreeMerge: (scope: SessionScope, targetPath: string, sourceBranch: string) =>
     call<{ ok: true }>('git.worktree-merge', scopePayload(scope, { targetPath, sourceBranch })),
   gitWorktreeRemove: (scope: SessionScope, path: string) =>

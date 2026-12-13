@@ -134,6 +134,20 @@ it('runs Git operations in the host Session directory instead of the client cwd'
     git('branch', '-d', 'feat/session')
   }
 })
+it('reports cache availability across the Worktree API without creating on failure', async () => {
+  const path = join(root, 'wt')
+  git('remote', 'add', 'origin', join(root, 'offline'))
+  try {
+    expect((await call('git.worktree-bases')).body.value).toEqual({ defaultRemote: null, remotes: [] })
+    const payload = { path, branch: 'task', base: 'refs/remotes/origin/main' }
+    expect((await call('git.worktree-add', payload)).body.error.code).toBe('worktree-fetch')
+    git('update-ref', payload.base, 'HEAD')
+    expect((await call('git.worktree-add', payload)).body.error.code).toBe('worktree-fetch-cached')
+    expect(git('branch', '--list', 'task')).toBe('')
+  } finally {
+    git('remote', 'remove', 'origin')
+  }
+})
 it('keeps failures explicit and rejects cross-site requests and option injection', async () => {
   for (const [method, payload] of [
     ['git.checkout', { branch: '--orphan=bad' }], ['git.revert', { hash: '--all' }],
@@ -142,6 +156,12 @@ it('keeps failures explicit and rejects cross-site requests and option injection
     ['git.branch-delete', { names: ['ok', '--exec=touch /tmp/x'], remote: true }], ['git.branch-delete', { names: [] }],
     ['git.range-diff', { from: '--output=/tmp/x', to: 'HEAD' }],
     ['git.worktree-setup', { command: 'echo x\0x' }],
+    ['git.worktree-bases', { sessionId: '' }],
+    ['git.worktree-add', { path: 'wt', branch: 'feat', base: '--detach' }],
+    ['git.worktree-add', { path: 'wt', branch: 'feat', base: 'refs/remotes/origin/main:refs/heads/main' }],
+    ['git.worktree-add', { path: 'wt', branch: 'feat', base: 'refs/remotes/unknown/main' }],
+    ['git.worktree-add', { path: 'wt', branch: 'feat', base: 'refs/remotes/origin/main', useCache: 'true' }],
+    ['git.worktree-add', { path: 'wt', branch: 'feat', base: 'main', useCache: true }],
     ['git.review-send', { token: '--exec=bad', text: 'x' }],
     ['git.worktree-linked', { path: '--exec=bad' }],
     ['git.workspace-pending', { paths: ['--exec=bad'] }],
@@ -174,6 +194,7 @@ it('uses the current Connection services and routes the real client status reque
     expect(await clientApi.gitLog({ sessionId: 'test' })).not.toHaveLength(0)
     expect(await clientApi.gitOperation({ sessionId: 'test' })).toEqual({ operation: null })
     expect(await clientApi.gitWorktrees({ sessionId: 'test' })).toHaveProperty('entries')
+    expect(await clientApi.gitWorktreeBases({ sessionId: 'test' })).toEqual({ remotes: [] })
     expect(await clientApi.gitStashList({ sessionId: 'test' })).toEqual({ entries: [] })
     expect(await clientApi.gitTags({ sessionId: 'test' })).toEqual({ entries: [] })
     expect(await clientApi.gitWorkspacePending([root])).toEqual({ items: [] })
