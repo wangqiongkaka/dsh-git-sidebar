@@ -248,6 +248,10 @@ export const api = {
     call<{ linked: boolean; main?: string }>('git.worktree-linked', { path }),
   gitWorkspacePending: (paths: string[], signal?: AbortSignal) =>
     call<{ items: GitWorkspacePending[] }>('git.workspace-pending', { paths }, signal),
+  review: (sessionId: string) => call<{ name: string; token: string; diff: string; truncated: boolean } | null>('git.review', { sessionId }),
+  sendReview: (sessionId: string, token: string, text: string) => call<{ ok: true }>('git.review-send', { sessionId, token, text }),
+  worktreeSetup: (sessionId: string, command?: string, repository?: string) =>
+    call<{ command: string; repository: string }>('git.worktree-setup', { sessionId, command, repository }),
   gitWorktreeAdd: (scope: SessionScope, path: string, branch: string, base?: string) =>
     call<{ path: string }>('git.worktree-add', scopePayload(scope, { path, branch, ...(base === undefined ? {} : { base }) })),
   gitWorktreeMerge: (scope: SessionScope, targetPath: string, sourceBranch: string) =>

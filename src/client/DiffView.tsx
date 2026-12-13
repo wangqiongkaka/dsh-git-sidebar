@@ -255,6 +255,7 @@ function defaultExpandedFiles(files: DiffFile[]): Set<number> {
 }
 
 export interface DiffViewProps {
+  onQuote?: (text: string) => void
   /** Unified diff text (`git.diff` or `git.commit-diff` payloads). */
   diff: string
   /** Untracked-file content: when present, renders as a full-file addition instead of parsing. */
@@ -262,7 +263,7 @@ export interface DiffViewProps {
   untrackedContent?: string
 }
 
-export function DiffView({ diff, untrackedPath, untrackedContent }: DiffViewProps) {
+export function DiffView({ onQuote, diff, untrackedPath, untrackedContent }: DiffViewProps) {
   const parsed = useMemo<ParsedDiff>(() => {
     if (untrackedPath !== undefined) {
       return { files: [untrackedFile(untrackedPath, untrackedContent ?? '')] }
@@ -344,12 +345,18 @@ export function DiffView({ diff, untrackedPath, untrackedContent }: DiffViewProp
     }
     const renderSide = (side: 'old' | 'new'): ReactNode => {
       const value = line[side]
+      const num = side === 'old' ? value?.oldNum : value?.newNum
+      const path = (side === 'old' ? row.file.oldPath : row.file.newPath).replace(/^[ab]\//, '')
+      const anchor = `${path}:${num} (${side === 'old' ? '-' : '+'})`
       const spans = value === null ? undefined : highlights[side].get(value)
       return (
         <div className={clsx(css.gitDiffSide, value?.kind === 'del' && css.gitDiffDel, value?.kind === 'add' && css.gitDiffAdd)}>
           {value !== null && (
             <>
-              <span className={css.gitDiffNum}>{side === 'old' ? value.oldNum : value.newNum}</span>
+              {onQuote && num != null
+                ? <button type="button" data-review-line className={css.gitDiffNum} title={t('quoteLine')} aria-label={t('quoteLine') + ' ' + anchor}
+                    onClick={() => onQuote(anchor + ' ' + value.text)}>{num}</button>
+                : <span className={css.gitDiffNum}>{num}</span>}
               <code className={css.gitDiffCode}>
                 {spans !== undefined
                   ? spans.map((span, index) => <span key={index} style={span.style}>{span.text}</span>)

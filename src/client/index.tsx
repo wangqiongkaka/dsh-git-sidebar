@@ -12,7 +12,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { IconBranchOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import { GitView } from './GitView.tsx'
-import { DiffTab } from './DiffTab.tsx'
+import { DiffTab, ReviewDiff } from './DiffTab.tsx'
 import { PendingProjectsAction, pickWorkspaceSession, type PendingProjectItem } from './PendingProjectsAction.tsx'
 import { api, onGitMutated, type GitWorkspacePending } from './api.ts'
 import { attachLocale, en, LOCALE_NS, t, zh } from './locales.ts'
@@ -59,27 +59,54 @@ export function apply(ctx: Context): void {
   const useLanguage = () => useSyncExternalStore(
     listener => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot().active,
   )
-  function GitBody({ sessionId, useSessions, useTabInfo }: PropsRuntime<'sidebar.right.pane.tab'>) {
+  const promptFor = (sessionId: Parameters<typeof ctx.sessions.scope>[0]) => async (text: string) => {
+    const scoped = ctx.sessions.scope(sessionId)
+    const session = scoped === undefined ? undefined : ctx.sessions.sessionOf(scoped)
+    if (session === undefined) throw new Error('session unavailable')
+    const handle = session.beginSubmission({ mode: 'queue', text, attachments: [] })
+    const result = await session.prompt([{ type: 'text', text }], 'queue', undefined, handle.requestId)
+    if (!result.ok) throw new Error(result.error.message)
+  }
+  function GitBody(props: PropsRuntime<'sidebar.right.pane.tab'>) {
     useLanguage()
+    const { sessionId, useSessions } = props
+    const cwd = useSessions(state => sessionDirectory(state.byId[sessionId]))
+    return <GitPanel key={JSON.stringify([sessionId, cwd])} {...props} />
+  }
+  function GitPanel({ sessionId, useSessions, useTabInfo }: PropsRuntime<'sidebar.right.pane.tab'>) {
     const cwd = useSessions(state => sessionDirectory(state.byId[sessionId]))
     const { tab } = useTabInfo()
     const [openDiff, setOpenDiff] = useState<SidebarDiffRef | null>(null)
     const scope = { sessionId, cwd }
-    return <><GitView
+    const [review, setReview] = useState<Awaited<ReturnType<typeof api.review>>>(null)
+    const [problem, setProblem] = useState('')
+    const reviewAction = <>
+      <button type="button" className={css.gitLink} onClick={() => {
+        void api.review(sessionId).then(result => {
+          setReview(result)
+          setProblem(result ? '' : t('noReview'))
+        }).catch(error => setProblem(String(error)))
+      }}>{t('review')}</button>
+      {problem && <span role="status">{problem}</span>}
+      <Modal open={!!review} onClose={() => setReview(null)} title={t('review')} closeLabel={t('close')}
+        className={css.gitDiffModal} contentClassName={css.gitDiffModalContent}>
+        {review && <div className={css.gitDiffTab}>
+          {review.truncated && <span>{t('partialReview')}</span>}
+          <ReviewDiff key={review.token} diff={review.diff} target={review.name}
+            send={async text => { await api.sendReview(sessionId, review.token, text); setReview(null) }} />
+        </div>}
+      </Modal>
+    </>
+    return <>
+      <GitView
+      reviewAction={reviewAction}
       scope={scope}
       onOpenDiff={seed => { if (seed.diff !== undefined) setOpenDiff(seed.diff) }}
       onOpenFile={async path => {
         const result = await api.gitPath(scope, path)
         tab.actions.openResource(sessionFileAddress(sessionId, result.path))
       }}
-      onPrompt={async text => {
-        const scoped = ctx.sessions.scope(sessionId)
-        const session = scoped === undefined ? undefined : ctx.sessions.sessionOf(scoped)
-        if (session === undefined) throw new Error('session unavailable')
-        const handle = session.beginSubmission({ mode: 'queue', text, attachments: [] })
-        const result = await session.prompt([{ type: 'text', text }], 'queue', undefined, handle.requestId)
-        if (!result.ok) throw new Error(result.error.message)
-      }}
+      onPrompt={promptFor(sessionId)}
       onOpenWorktree={async path => {
         // Returns the existing Workspace. Its session list, not a cwd match, decides reuse:
         // archived sessions and those of a removed Workspace keep their cwd but appear in no Workspace.
@@ -98,7 +125,7 @@ export function apply(ctx: Context): void {
     />
       <Modal open={openDiff !== null} onClose={() => { setOpenDiff(null) }} title={t('viewDiff')} closeLabel={t('close')}
         className={css.gitDiffModal} contentClassName={css.gitDiffModalContent}>
-        {openDiff !== null && <DiffTab sessionId={sessionId} cwd={cwd} diff={openDiff} />}
+        {openDiff !== null && <DiffTab key={sessionId} send={promptFor(sessionId)} sessionId={sessionId} cwd={cwd} diff={openDiff} />}
       </Modal>
     </>
   }
@@ -108,7 +135,7 @@ export function apply(ctx: Context): void {
     const { tab } = useTabInfo()
     const value = useMemo(() => parseDiffAddress(tab.navigation.address), [tab.navigation.address])
     if (value === undefined || value.sessionId !== sessionId) return <p>{t('diffLoadError')}</p>
-    return <DiffTab sessionId={sessionId} cwd={cwd} diff={value.diff} />
+    return <DiffTab key={sessionId} send={promptFor(sessionId)} sessionId={sessionId} cwd={cwd} diff={value.diff} />
   }
   ctx.effect(() => {
     // ponytail: these host rows have no icon slot; recheck this DOM seam if the host changes its row markup.

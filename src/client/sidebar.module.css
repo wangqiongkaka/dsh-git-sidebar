@@ -1508,3 +1508,37 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.review {
+  display: grid;
+  flex: none;
+  gap: 6px;
+  padding: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.review textarea {
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 6px;
+  padding: 8px;
+  resize: vertical;
+  min-width: 0;
+  font: inherit;
+}
+button.gitDiffNum {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+button.gitDiffNum:hover { text-decoration: underline; }
+.setupFields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.setupFields small {
+  grid-column: 1 / -1;
+  color: var(--dsw-alias-label-secondary);
+}

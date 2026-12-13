@@ -10,5 +10,10 @@ export type Context = CordisContext & {
   sessions: { get(id: string): HostSession | undefined }
   agents: { get(id: string): HostAgent | undefined }
   workingDirectory?: WorkingDirectory
+  harness?: {
+    registerWorktreeSetup?(setup: (path: string, signal?: AbortSignal) => Promise<void>): () => void
+    worktreeReview?(sessionId: string): { name: string; token: string; diff: string; truncated: boolean } | null
+    sendWorktreeReview?(sessionId: string, token: string, text: string): Promise<void>
+  }
   connection: HostConnectionHandle
 }

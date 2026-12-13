@@ -12,3 +12,13 @@ Git 侧栏原有画板见 [Claude Design](https://claude.ai/code/artifact/129dd7
 忽略只影响当前浏览器内所选工作区的顶栏提醒，不改变 Git 状态，也不连带同仓库的其他 Worktree。
 
 [行末操作菜单（宽屏深色）](https://github.com/wangqiongkaka/dsh-git-sidebar/blob/ede6a4e21d980c872bc8eb8a3e42e99d51d99575/ignore-pending-workspace-1ca8fdae6f6f/menu-wide.png) · [无待办时的恢复入口（窄屏浅色）](https://github.com/wangqiongkaka/dsh-git-sidebar/blob/ede6a4e21d980c872bc8eb8a3e42e99d51d99575/ignore-pending-workspace-1ca8fdae6f6f/recovery-narrow.png)
+
+## 审阅与 Worktree 初始化补页
+
+| 位置 | 状态与交互 |
+| --- | --- |
+| Git 面板分支操作区下方 | 打开「审阅队友改动」查看待审差异。无待审时显示行内说明，截断时在差异上方提示。 |
+| 差异弹窗和差异标签页 | 旧、新行号均可用键盘或指针引用。差异下方共用多行批注框，按钮写明目标。发送期间禁用重复提交，失败显示原因并保留文本。 |
+| Worktree 创建表单下方 | 本机命令默认折叠。展开后显示信任提示、单行输入框、保存按钮和仓库启用状态。留空保存可停用。初始化失败保留现场并刷新列表。 |
+
+沿用宿主控件和侧栏主题令牌。原 Claude 画布未更新。

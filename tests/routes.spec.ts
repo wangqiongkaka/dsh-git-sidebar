@@ -11,6 +11,11 @@ import { api as clientApi } from '../src/client/api.ts'
 import { apply, inject } from '../src/index.ts'
 import type { Context } from '../src/context-types.ts'
 
+const sentReview = vi.fn(async () => {})
+const releaseSetup = vi.fn()
+const registerSetup = vi.fn(() => releaseSetup)
+const token = '11111111-2222-4333-8444-555555555555'
+let disposeSetup: () => void
 let root: string
 let url: string
 const host = new CordisContext()
@@ -67,6 +72,12 @@ beforeAll(async () => {
       return session === undefined ? undefined : { session, ctx: { get: () => directoryAvailable ? directory : undefined } }
     } },
     workingDirectory: directory,
+    harness: {
+      worktreeReview: (id: string) => id === 'test' ? { name: 'writer', token, diff: '+line', truncated: false } : null,
+      sendWorktreeReview: sentReview,
+      registerWorktreeSetup: registerSetup,
+    },
+    effect(fn: () => () => void) { disposeSetup = fn() },
     connection,
   } as unknown as Context
   apply(ctx, { readLimit: 1024 })
@@ -130,6 +141,8 @@ it('keeps failures explicit and rejects cross-site requests and option injection
     ['git.branch-create', { name: '-D', commit: 'a'.repeat(40) }], ['git.branch-delete', { names: ['--force'] }],
     ['git.branch-delete', { names: ['ok', '--exec=touch /tmp/x'], remote: true }], ['git.branch-delete', { names: [] }],
     ['git.range-diff', { from: '--output=/tmp/x', to: 'HEAD' }],
+    ['git.worktree-setup', { command: 'echo x\0x' }],
+    ['git.review-send', { token: '--exec=bad', text: 'x' }],
     ['git.worktree-linked', { path: '--exec=bad' }],
     ['git.workspace-pending', { paths: ['--exec=bad'] }],
     ['git.workspace-pending', { paths: ['relative/path'] }],
@@ -190,4 +203,14 @@ it('keeps Connection authentication and bounded JSON parsing', async () => {
     expect(await response.json()).toMatchObject({ ok: false, error: { code: 'bad-request' } })
   }
   expect((await fetch(path, { headers: { cookie: 'test-owner=1' } })).status).toBe(404)
+})
+
+it('通过宿主连接按主会话路由队友批注，卸载时释放初始化回调', async () => {
+  expect((await call('git.review')).body.value).toMatchObject({ token, name: 'writer' })
+  expect((await call('git.review', { sessionId: 'fresh' })).body.value).toBeNull()
+  expect((await call('git.review-send', { token, text: '  修改这里  ' })).status).toBe(200)
+  expect(sentReview).toHaveBeenCalledExactlyOnceWith('test', token, '修改这里')
+  expect(registerSetup).toHaveBeenCalledExactlyOnceWith(expect.any(Function))
+  disposeSetup()
+  expect(releaseSetup).toHaveBeenCalledTimes(1)
 })

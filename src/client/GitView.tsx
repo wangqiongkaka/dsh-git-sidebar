@@ -254,6 +254,7 @@ export function GitView(props: {
   /** Open a diff modal. */
   onOpenDiff: (tab: SidebarTab) => void
   /** Queue a text prompt into the session's chat (history row "add to chat" / "explain"). */
+  reviewAction?: ReactNode
   onPrompt: (text: string) => Promise<void>
 }) {
   return <GitViewContent key={JSON.stringify([props.scope.sessionId, props.scope.cwd ?? null])} {...props} />
@@ -281,6 +282,18 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
   const [rebaseTarget, setRebaseTarget] = useState<string | null>(null)
   const [worktrees, setWorktrees] = useState<GitWorktree[]>(snapshot?.worktrees ?? [])
   const [worktreeOpen, setWorktreeOpen] = useState(false)
+  const [setup, setSetup] = useState<string>()
+  const [setupRepo, setSetupRepo] = useState<string>()
+  const [savedSetup, setSavedSetup] = useState<string>()
+  useEffect(() => {
+    if (!worktreeOpen || !api.worktreeSetup) return
+    let active = true
+    setSetup(undefined)
+    void api.worktreeSetup(scope.sessionId).then(({ command, repository }) => {
+      if (active) { setSetupRepo(repository); setSetup(command); setSavedSetup(command) }
+    }, error => { if (active) setWorktreeError(String(error)) })
+    return () => { active = false }
+  }, [scope.sessionId, scope.cwd, worktreeOpen])
   const [worktreeBranch, setWorktreeBranch] = useState('')
   const [worktreePath, setWorktreePath] = useState('')
   const [worktreePathPrefix, setWorktreePathPrefix] = useState(snapshot?.worktreePathPrefix ?? '')
@@ -798,6 +811,7 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
       setWorktreeOpen(false)
     } catch (reason) {
       setWorktreeError(reason instanceof Error ? reason.message : String(reason))
+      void refresh()
     } finally {
       setBusy(false)
     }
@@ -1207,6 +1221,7 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
         />
       </div>
 
+      {props.reviewAction}
       {/* Only the first load shows a placeholder; later refreshes swap data in place so the panel doesn't jump. */}
       {loading && status === null && <div className={css.gitPlaceholder}>{t('loading')}</div>}
       {!loading && error !== null && <div className={css.gitError}>{error}</div>}
@@ -1897,6 +1912,20 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
         </form>
         {!worktreeCreateNew && worktreeBranch === '' && <p className={css.gitWorktreeHint}>{t('worktreeNoBranch')}</p>}
         {worktreeError !== null && <div className={css.gitError}>{worktreeError}</div>}
+        {setup !== undefined && <details className={css.review}>
+          <summary>{t('setupTitle')}</summary>
+          <p className={css.gitWorktreeHint}>{t('setupInfo')}</p>
+          <div className={css.setupFields}>
+            <Input value={setup} aria-label={t('setupTitle')} disabled={busy} onChange={event => setSetup(event.target.value)} />
+            <Button type="button" size="sm" disabled={busy || savedSetup === setup} onClick={() => {
+              setBusy(true); setWorktreeError(null)
+              void api.worktreeSetup(scope.sessionId, setup, setupRepo).then(({ command }) => {
+                setSetup(command); setSavedSetup(command)
+              }, error => setWorktreeError(String(error))).finally(() => setBusy(false))
+            }}>{t('saveSetup')}</Button>
+            <small role="status">{t(savedSetup ? 'setupEnabled' : 'setupOff')}</small>
+          </div>
+        </details>}
         <div className={css.gitWorktreeList}>
           {worktrees.map(entry => (
             <div key={entry.path} className={css.gitWorktreeRow}>

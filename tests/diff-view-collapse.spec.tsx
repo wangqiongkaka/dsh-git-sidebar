@@ -80,3 +80,41 @@ describe('DiffView file folding', () => {
     }
   })
 })
+
+it('审阅同一行的删除和新增时保留两侧的文件、行号和原文', () => {
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const selected: string[] = []
+  try {
+    act(() => root.render(createElement(DiffView, { diff, onQuote: (text: string) => selected.push(text) })))
+    const buttons = container.querySelectorAll<HTMLButtonElement>('button[data-review-line]')
+    act(() => { buttons[0]!.click(); buttons[1]!.click() })
+    expect(selected).toEqual(['src/a.ts:1 (-) old-a', 'src/a.ts:1 (+) new-a'])
+  } finally { act(() => root.unmount()) }
+})
+
+it('发送失败保留同一草稿的多条批注，成功后才清空', async () => {
+  const { ReviewDiff } = await import('../src/client/DiffTab.tsx')
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const sent: string[] = []
+  try {
+    act(() => root.render(createElement(ReviewDiff, { diff, target: 'builder', send: async text => {
+      sent.push(text)
+      if (sent.length === 1) throw new Error('stale')
+    } })))
+    const buttons = container.querySelectorAll<HTMLButtonElement>('[data-review-line]')
+    act(() => { buttons[0]!.click(); buttons[1]!.click() })
+    const draft = container.querySelector('textarea')!
+    const button = draft.parentElement!.querySelector('button')!
+    expect(button.textContent).toContain('builder')
+    await act(async () => button.click())
+    expect(draft.value).toContain('old-a')
+    expect(draft.value).toContain('new-a')
+    expect(container.querySelector('[role=alert]')!.textContent).toContain('stale')
+    await act(async () => button.click())
+    expect(sent[1]).toBe(sent[0])
+    expect(draft.value).toBe('')
+  } finally { act(() => root.unmount()) }
+})

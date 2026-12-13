@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { alignDiffLines, parseUnifiedDiff } from '../src/client/DiffView.tsx'
 import { defaultWorktreeDraft } from '../src/client/GitView.tsx'
-import { addWorktree, linkedWorktreeMain, removeWorktree, branchDelete, branchDeleteRemote, branchOverview, branchPrune, branches, createTag, deleteTag, discard, discardAll, fastForward, parseLogLines, parsePorcelainZ, pushTag, rebase, resetToUpstream, stash, stashList, stashPop, status, tags, wipCommit, wipUndo, workspacePending } from '../src/git.ts'
+import { worktreeSetup, saveWorktreeSetup, addWorktree, linkedWorktreeMain, removeWorktree, branchDelete, branchDeleteRemote, branchOverview, branchPrune, branches, createTag, deleteTag, discard, discardAll, fastForward, parseLogLines, parsePorcelainZ, pushTag, rebase, resetToUpstream, stash, stashList, stashPop, status, tags, wipCommit, wipUndo, workspacePending } from '../src/git.ts'
 
 describe('git worktree defaults', () => {
   it('creates a new branch draft based on the current branch', () => {
@@ -793,4 +793,39 @@ describe('workspace pending detection', () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+})
+
+it('初始化按主仓库启用，在新目录运行，失败仍保留现场', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-setup-'))
+  const home = process.env.HOME
+  process.env.HOME = dir
+  const repo = join(dir, 'main')
+  const git = (...args: string[]) => {
+    const result = spawnSync('git', ['-C', repo, ...args])
+    expect(result.status, result.stderr.toString()).toBe(0)
+  }
+  try {
+    mkdirSync(repo)
+    git('init', '-b', 'main')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'init')
+    const first = await addWorktree(repo, join(dir, 'one'), 'one', 'HEAD')
+    expect(existsSync(join(first, 'ready'))).toBe(false)
+    git('config', '--local', 'dsh.worktreeSetup', 'echo unsafe > ready')
+    const config = await worktreeSetup(repo)
+    expect(config.command).toBe('')
+    await expect(saveWorktreeSetup(repo, 'other', 'echo unsafe')).rejects.toThrow()
+    await saveWorktreeSetup(repo, config.repository, 'echo ok > ready')
+    const second = await addWorktree(first, join(dir, 'two'), 'two', 'HEAD')
+    expect(readFileSync(join(second, 'ready'), 'utf8')).toBe('ok\n')
+    expect(existsSync(join(repo, 'ready'))).toBe(false)
+    await saveWorktreeSetup(first, config.repository, 'echo failed >&2; exit 9')
+    await expect(addWorktree(repo, join(dir, 'three'), 'three', 'HEAD')).rejects.toThrow(/three/)
+    expect(existsSync(join(dir, 'three', '.git'))).toBe(true)
+    await saveWorktreeSetup(repo, config.repository, '')
+    expect((await worktreeSetup(first)).command).toBe('')
+  } finally {
+    if (home === undefined) delete process.env.HOME
+    else process.env.HOME = home
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

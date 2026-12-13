@@ -10,6 +10,10 @@ export const inject = {
   sessions: { required: true }, agents: { required: true }, connection: { required: true },
   workingDirectory: { required: false },
 }
+// Harness Provider is optional: declaring it in `inject` would keep this plugin from loading without it.
+function harnessOf(ctx: Context): Context['harness'] {
+  return typeof ctx.get === 'function' ? ctx.get('harness') as Context['harness'] : ctx.harness
+}
 export const Config = Schema.object({ readLimit: Schema.number().min(1).default(2 * 1024 * 1024) })
 function requireAbsolute(path: string): string {
   if (path.includes('\0') || !isAbsolute(path)) throw new SidebarError('bad-request', 'expected an absolute path')
@@ -344,6 +348,29 @@ export function buildApi(
     'git.workspace-pending': async (payload) => ({
       items: await git.workspacePending(requireAbsolutePathList(payload, 'paths')),
     }),
+    'git.review': async payload => harnessOf(ctx)?.worktreeReview?.(requireString(payload, 'sessionId')) ?? null,
+    'git.review-send': async payload => {
+      const sessionId = requireString(payload, 'sessionId')
+      const token = requireString(payload, 'token')
+      const text = requireString(payload, 'text').trim()
+      if (!text || text.length > 32000 || !/^[a-f0-9-]{36}$/.test(token)) throw new SidebarError('bad-request', 'invalid review')
+      const harness = harnessOf(ctx)
+      if (!harness?.sendWorktreeReview) throw new SidebarError('bad-request', 'review unavailable')
+      await harness.sendWorktreeReview(sessionId, token, text)
+      return { ok: true }
+    },
+    'git.worktree-setup': async payload => {
+      const sessionId = requireString(payload, 'sessionId')
+      const session = ctx.sessions.get(sessionId)
+      if (!session?.header.cwd) throw new SidebarError('bad-request', 'session not found')
+      const cwd = sessionCwdOf(ctx, sessionId)
+      const { command } = payload as { command?: unknown }
+      if (command !== undefined) {
+        if (typeof command !== 'string' || command.length > 4096 || /[\0\r\n]/.test(command)) throw new SidebarError('bad-request', 'invalid command')
+        await git.saveWorktreeSetup(cwd, requireString(payload, 'repository'), command)
+      }
+      return git.worktreeSetup(cwd)
+    },
     'git.worktree-add': async (payload) => {
       const { cwd } = cwdOf(payload)
       const record = payload as { base?: unknown }
@@ -417,6 +444,13 @@ export function buildApi(
 }
 
 export function apply(ctx: Context, config: { readLimit: number }): void {
+  const register = (scope: Context) => {
+    const harness = harnessOf(scope)
+    if (harness?.registerWorktreeSetup) scope.effect(() => harness.registerWorktreeSetup!(git.initializeWorktree))
+  }
+  // Registers whenever Harness Provider is (re)loaded, and drops the hook when it goes away.
+  if (typeof ctx.inject === 'function') ctx.inject(['harness'], scope => register(scope as Context))
+  else register(ctx)
   const api = buildApi(ctx, config.readLimit)
   for (const [method, handler] of Object.entries(api)) {
     ctx.connection.fetch.register({

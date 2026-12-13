@@ -9,9 +9,12 @@
  * Commits use the user's git global identity untouched (never sets
  * user.name/user.email).
  */
-import { spawn } from 'node:child_process'
+import { promisify } from 'node:util'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 
 export type GitOperation = 'merge' | 'rebase'
@@ -590,11 +593,57 @@ export async function linkedWorktreeMain(cwd: string): Promise<string | undefine
   }
 }
 
+const execute = promisify(execFile)
+// A checkout (including its local Git configuration) cannot opt the user in.
+// All linked worktrees share the identity of the common Git directory.
+async function setupLocation(cwd: string) {
+  const { stdout } = await execute('git', ['-C', cwd, 'rev-parse', '--git-common-dir'])
+  const common = realpathSync(resolve(cwd, stdout.replace(/\n$/, '')))
+  const { dev, ino, birthtimeMs } = await stat(common)
+  const repository = createHash('sha256').update(JSON.stringify([common, dev, ino, birthtimeMs])).digest('hex')
+  return { repository, file: join(homedir(), '.config', 'dsh-git-sidebar', repository) }
+}
+
+export async function worktreeSetup(cwd: string) {
+  const { repository, file } = await setupLocation(cwd)
+  try {
+    return { repository, command: await readFile(file, 'utf8') }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { repository, command: '' }
+    throw error
+  }
+}
+
+export async function saveWorktreeSetup(cwd: string, expected: string, command: string): Promise<void> {
+  const { repository, file } = await setupLocation(cwd)
+  if (expected !== repository) throw new Error('Repository changed. Reopen the Worktree dialog.')
+  if (!command.trim()) return rm(file, { force: true })
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+  const temp = file + '.' + randomUUID()
+  try {
+    await writeFile(temp, command.trim(), { flag: 'wx', mode: 0o600 })
+    await rename(temp, file)
+  } finally { await rm(temp, { force: true }) }
+}
+
+export async function initializeWorktree(path: string, signal?: AbortSignal): Promise<void> {
+  try {
+    const { command } = await worktreeSetup(path)
+    if (!command) return
+    await execute('/bin/sh', ['-c', command], { cwd: path, signal, timeout: 600000, maxBuffer: 16 * 1024 * 1024 })
+  } catch (error) {
+    const failure = error as { stderr?: string; stdout?: string; code?: number }
+    throw new Error(`Worktree 初始化失败，已保留目录 ${path} (${failure.code ?? '?'})\n${(failure.stderr || failure.stdout || '').slice(-2000)}`)
+  }
+}
+
 /** Add a linked checkout for an existing branch. */
 /** Returns the canonical absolute path, matching how DSH stores workspace and session cwd. */
 export async function addWorktree(cwd: string, path: string, branch: string, base?: string): Promise<string> {
   await runGit(cwd, ['worktree', 'add', ...(base === undefined ? [] : ['-b', branch]), '--', path, base ?? branch])
-  return realpathSync(resolve(cwd, path))
+  const created = realpathSync(resolve(cwd, path))
+  await initializeWorktree(created)
+  return created
 }
 
 export async function worktreePathPrefix(cwd: string): Promise<string> {
