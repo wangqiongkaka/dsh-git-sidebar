@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createElement, type ComponentType } from 'react'
+import { createElement, type ComponentType, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import { createRoot } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
@@ -9,7 +9,7 @@ import { api, type SessionScope } from '../src/client/api.ts'
 import type { SidebarTab } from '../src/client/state.ts'
 
 const view = vi.hoisted(() => ({ props: undefined as undefined | { scope: SessionScope; onOpenWorktree(path: string): Promise<void>; onWorktreeRemoved(path: string): Promise<void>; onOpenDiff(tab: SidebarTab): void } }))
-vi.mock('../src/client/GitView.tsx', () => ({ GitView: (props: typeof view.props) => { view.props = props; return null } }))
+vi.mock('../src/client/GitView.tsx', () => ({ GitView: (props: typeof view.props & { reviewAction: ReactNode }) => { view.props = props; return props.reviewAction } }))
 vi.mock('../src/client/DiffTab.tsx', () => ({ DiffTab: ({ diff }: { diff: { path?: string } }) => <div>{diff.path}</div> }))
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
@@ -48,7 +48,7 @@ describe('right sidebar guide card', () => {
 })
 
 describe('Git view actions', () => {
-  it('opens Worktree sessions in their own Workspace and displays a diff in a dismissible modal', async () => {
+  function renderPanel() {
     const bodies = new Map<string, ComponentType<Record<string, unknown>>>()
     const opened: string[] = []
     const byId = {
@@ -90,6 +90,27 @@ describe('Git view actions', () => {
       }))
     })
     render()
+    return { host, root, render, byId, opened, createWorkspace, createSession, deleteWorkspace }
+  }
+
+  it('keeps the review action available and distinguishes an empty result from a failed request', async () => {
+    const review = vi.spyOn(api, 'review').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(null)
+    const { host, root } = renderPanel()
+    const button = host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
+    expect(button.textContent).toBe('审阅队友改动')
+    expect(review).not.toHaveBeenCalled()
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('')
+    await act(async () => { button.click() })
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('offline')
+    await act(async () => { button.click() })
+    expect(review).toHaveBeenCalledWith('current')
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('暂无待审')
+    act(() => { root.unmount() })
+  })
+
+  it('opens Worktree sessions in their own Workspace and displays a diff in a dismissible modal', async () => {
+    const { root, render, byId, opened, createWorkspace, createSession, deleteWorkspace } = renderPanel()
     expect(view.props!.scope).toEqual({ sessionId: 'current', cwd: '/repo' })
     await view.props!.onOpenWorktree('/repo/wt-old')
     await view.props!.onOpenWorktree('/repo/wt-new')

@@ -1510,6 +1510,31 @@
   white-space: nowrap;
 }
 
+.reviewRow {
+  flex: none;
+  flex-wrap: wrap;
+  row-gap: 0;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+}
+
+.reviewRow button {
+  min-height: 28px;
+}
+
+.reviewRow button:hover {
+  text-decoration: underline;
+}
+
+.reviewRow .gitSectionHint {
+  margin-block: 4px;
+}
+
+.reviewRow .gitError {
+  flex-basis: 100%;
+  padding: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
 .review {
   display: grid;
   flex: none;

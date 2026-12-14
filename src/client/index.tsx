@@ -9,7 +9,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import { IconBranchOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconBranchOutlineRegular, IconUsersOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import { GitView } from './GitView.tsx'
 import { DiffTab, ReviewDiff } from './DiffTab.tsx'
@@ -79,15 +79,21 @@ export function apply(ctx: Context): void {
     const [openDiff, setOpenDiff] = useState<SidebarDiffRef | null>(null)
     const scope = { sessionId, cwd }
     const [review, setReview] = useState<Awaited<ReturnType<typeof api.review>>>(null)
-    const [problem, setProblem] = useState('')
+    const [feedback, setFeedback] = useState<'empty' | { error: string }>()
     const reviewAction = <>
-      <button type="button" className={css.gitLink} onClick={() => {
-        void api.review(sessionId).then(result => {
-          setReview(result)
-          setProblem(result ? '' : t('noReview'))
-        }).catch(error => setProblem(String(error)))
-      }}>{t('review')}</button>
-      {problem && <span role="status">{problem}</span>}
+      <div className={`${css.gitSectionHeader} ${css.reviewRow}`}>
+        <button type="button" className={css.gitSectionToggle} aria-haspopup="dialog" onClick={() => {
+          void api.review(sessionId).then(result => {
+            setReview(result)
+            setFeedback(result ? undefined : 'empty')
+          }).catch(error => setFeedback({ error: String(error) }))
+        }}>
+          <IconUsersOutlineRegular size={14} />
+          <span>{t('review')}</span>
+        </button>
+        <span className={css.gitSectionHint} role="status">{feedback === 'empty' && t('noReview')}</span>
+        {feedback && feedback !== 'empty' && <div className={css.gitError} role="alert">{feedback.error}</div>}
+      </div>
       <Modal open={!!review} onClose={() => setReview(null)} title={t('review')} closeLabel={t('close')}
         className={css.gitDiffModal} contentClassName={css.gitDiffModalContent}>
         {review && <div className={css.gitDiffTab}>
