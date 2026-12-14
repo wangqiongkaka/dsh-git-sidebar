@@ -1,7 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, relative, resolve as resolvePath, sep } from 'node:path'
 import { builtinModules, createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
 import type { UserConfig } from 'tsdown'
 import { transform } from 'lightningcss'
 
@@ -37,20 +36,22 @@ const INLINE_SAFE = /^@deepseek-ai\/dsh-(host-apiproxy|session|llm|tools|brand|u
 const CSS_VIRTUAL_PREFIX = '\0dsh-css:'
 const CSS_VIRTUAL_SUFFIX = '.mjs'
 
-const REPOSITORY_ROOT = fileURLToPath(new URL('.', import.meta.url))
+const REPOSITORY_ROOT = import.meta.dirname
 
 /** The style-injection prologue shared by module css and plain css loads. */
-function injectTag(pluginId: string, fileId: string, cssText: string): string {
+export function injectTag(pluginId: string, fileId: string, cssText: string): string {
   const tagId = `${pluginId}/${basename(fileId)}`
   return [
     `const css = ${JSON.stringify(cssText)};`,
     `const tagId = ${JSON.stringify(tagId)};`,
-    `if (typeof document !== 'undefined' && document.querySelector('style[data-plugin-css=' + JSON.stringify(tagId) + ']') === null) {`,
-    `  const tag = document.createElement('style');`,
-    `  tag.dataset.plugin = ${JSON.stringify(pluginId)};`,
-    `  tag.dataset.pluginCss = tagId;`,
-    `  tag.textContent = css;`,
-    `  document.head.appendChild(tag);`,
+    `if (typeof document !== 'undefined') {`,
+    `  const tag = document.querySelector('style[data-plugin-css=' + JSON.stringify(tagId) + ']') ?? document.createElement('style');`,
+    `  if (tag.textContent !== css) tag.textContent = css;`,
+    `  if (!tag.isConnected) {`,
+    `    tag.dataset.plugin = ${JSON.stringify(pluginId)};`,
+    `    tag.dataset.pluginCss = tagId;`,
+    `    document.head.appendChild(tag);`,
+    `  }`,
     `}`,
   ].join('\n')
 }

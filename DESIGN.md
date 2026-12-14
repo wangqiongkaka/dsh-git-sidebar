@@ -29,9 +29,21 @@ Git 侧栏原有画板见 [Claude Design](https://claude.ai/code/artifact/129dd7
 | --- | --- |
 | ![审阅入口与行内空态](docs/review-empty.png) | ![窄屏提示换行](docs/review-narrow.png) |
 
-## Worktree 基准分支补页
+## 分支下拉框
 
-沿用 Worktree 弹窗的单列表单和原生下拉框。本页记录两个新增状态，截图来自插件组件预览，使用模拟的 Git 响应。
+侧栏分支切换、合并来源、变基目标、Worktree 分支、基准分支和合并目标共用宿主菜单。外观参照 `dsh-harness-provider` 的 `ModalSelect`。弹窗控件高 34px，侧栏顶部保留 28px 与同步按钮对齐。截图来自插件组件预览，使用模拟的 Git 响应。
+
+| 状态 | 交互与验收 |
+| --- | --- |
+| 收起 | 名称左对齐，长名称单行省略，悬停可查看全名。禁用时不能展开。 |
+| 展开 | 箭头翻转，当前项右侧显示勾选。选项行高 32px，菜单与控件间隔 4px，空间有限时可向上展开。长列表独立滚动，重新打开时已选项可见。 |
+| 操作 | 方向键移动，回车选择，Esc 或点击遮罩先收起菜单。重复选择当前项保留手填路径。 |
+
+| 侧栏分支切换 | Worktree 分支 |
+| --- | --- |
+| ![选择分支](docs/branch-select.png) | ![新建或选择已有分支](docs/worktree-branch.png) |
+
+## Worktree 基准分支补页
 
 | 状态 | 交互与验收 |
 | --- | --- |
@@ -40,6 +52,6 @@ Git 侧栏原有画板见 [Claude Design](https://claude.ai/code/artifact/129dd7
 | 已选基准 | 表单下方说明是否 Fetch，长分支名换行展示。切换到已有分支时隐藏基准和说明。 |
 | Fetch 失败 | 保留输入，主按钮改为重试，错误详情可展开。仅存在缓存时展示次按钮和过期风险。更换基准或切换模式后清除旧提示。 |
 
-| 中文深色 · 远端基准 | 英文浅色 · Fetch 失败 |
+| 英文浅色 · 远端和本地分组 | 英文浅色 · Fetch 失败 |
 | --- | --- |
 | ![远端基准](docs/worktree-remote.png) | ![重试或使用缓存](docs/worktree-fetch-failed.png) |

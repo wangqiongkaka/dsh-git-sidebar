@@ -47,16 +47,101 @@
   border-bottom: 1px solid var(--dsw-alias-border-l1);
 }
 
-.gitBranchSelect {
+.branchAnchor {
   flex: 1;
   min-width: 0;
+  width: 100%;
+}
+
+.gitBranchSelect {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 9px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xs-13);
+  text-align: left;
+  cursor: pointer;
+}
+
+.gitHeader .gitBranchSelect {
   height: 28px;
   padding: 0 8px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 6px;
-  background: var(--dsw-alias-bg-base);
-  color: var(--dsw-alias-label-primary);
   font: var(--dsw-font-xxs-12);
+}
+
+.gitBranchSelect > span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gitBranchSelect > svg {
+  flex: none;
+  color: var(--dsw-alias-label-caption);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gitBranchSelect > svg {
+    transition: transform 120ms ease;
+  }
+}
+
+.gitBranchSelect[aria-expanded='true'] > svg {
+  transform: rotate(180deg);
+}
+
+.gitBranchSelect:hover:not(:disabled),
+.gitBranchSelect[aria-expanded='true'] {
+  border-color: var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-interactive-bg-hover-solid);
+}
+
+.gitBranchSelect:focus-visible {
+  outline: none;
+  border-color: var(--dsw-alias-brand-primary);
+}
+
+.gitBranchSelect:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Let a backdrop press dismiss just the menu, leaving the modal draft intact. */
+[role='presentation']:has(> [role='dialog'] .gitBranchSelect[aria-expanded='true']) > [aria-hidden='true'] {
+  pointer-events: none;
+}
+
+.branchMenu[role='menu'] {
+  width: clamp(160px, anchor-size(width), calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: min(320px, calc(100dvh - 24px));
+  max-height: stretch;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.branchMenu > [role='presentation'] {
+  max-height: 310px;
+}
+
+.branchMenu [role='menuitem'] {
+  min-height: 32px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font: var(--dsw-font-xs-13);
+}
+
+.branchMenu [aria-current='true'] {
+  font: var(--dsw-font-xs-strong-13);
 }
 
 .gitSyncButton {
@@ -677,7 +762,7 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-.gitBranchFlow > span:not(:nth-child(2)) {
+.gitBranchFlow > span:not(:nth-child(2), .branchAnchor) {
   overflow: hidden;
   padding: 6px 8px;
   border: 1px solid var(--dsw-alias-border-l1);
@@ -688,11 +773,6 @@
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.gitBranchFlow > select {
-  width: 100%;
-  text-align: center;
 }
 
 .gitRebaseWarning {

@@ -363,14 +363,17 @@ describe('GitView change groups', () => {
     const { container, root } = renderGitView()
     try {
       await flush()
-      const select = container.querySelector('select')!
-      await act(async () => { select.value = 'feature'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+      const select = container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!
+      act(() => { select.click() })
+      expect(document.querySelector('[role="menu"] [aria-current="true"]')?.textContent).toBe('main')
+      await act(async () => { labelledButton('feature', 'feature').click() })
       const alert = container.querySelector('[role="alert"]')!
       expect(alert.textContent).toMatch(/切换会覆盖工作区中的未提交更改|Switching would overwrite uncommitted changes/)
       expect(alert.querySelector('details')?.open).toBe(false)
       expect(alert.querySelector('pre')?.textContent).toContain('src/client.tsx')
       expect(alert.querySelector('pre')?.textContent).toContain('warning: refname')
-      expect(select.value).toBe('main')
+      expect(select.textContent).toBe('main')
+      expect(select.getAttribute('aria-expanded')).toBe('false')
       act(() => { alert.querySelector<HTMLButtonElement>('button')!.click() })
       expect(container.querySelector('[role="alert"]')).toBeNull()
     } finally {
@@ -1296,6 +1299,37 @@ describe('GitView branch manager', () => {
 })
 
 describe('GitView worktree', () => {
+  it('keeps a custom path on reselection and distinguishes a local base from a remote with the same name', async () => {
+    vi.mocked(api.gitWorktreeBases).mockResolvedValue({ remotes: ['origin/topic'], defaultRemote: null })
+    vi.mocked(api.gitBranch).mockResolvedValue({ current: 'main', names: ['main', 'origin/topic'] })
+    const add = vi.spyOn(api, 'gitWorktreeAdd').mockResolvedValue({ path: '/custom' })
+    const { root } = renderGitView()
+    try {
+      await flush()
+      openMoreMenu()
+      act(() => { labelledButton('Git worktrees…', 'Git Worktree…').click() })
+      await flush()
+      const dialog = document.querySelector('[role="dialog"]')!
+      const [branch, base] = dialog.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')
+      const [name, path] = dialog.querySelectorAll<HTMLInputElement>('form input')
+      typeInto(name!, 'task')
+      typeInto(path!, '/custom')
+      act(() => { branch!.click() })
+      act(() => { document.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click() })
+      expect(path!.value).toBe('/custom')
+      expect(labelledButton('Create', '新建').disabled).toBe(true)
+      act(() => { base!.click() })
+      expect(document.querySelector('[role="menu"] [aria-current]')).toBeNull()
+      const items = document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+      expect(items[0]!.disabled).toBe(true)
+      act(() => { items[items.length - 1]!.click() })
+      await act(async () => { labelledButton('Create', '新建').click() })
+      expect(add).toHaveBeenCalledWith(expect.anything(), '/custom', 'task', 'refs/heads/origin/topic', undefined)
+    } finally {
+      act(() => { root.unmount() })
+    }
+  })
+
   it('keeps the remote selection and draft on fetch failure and requires an explicit cached creation', async () => {
     vi.mocked(api.gitWorktreeBases).mockResolvedValue({ remotes: ['origin/trunk', 'origin/topic'], defaultRemote: 'origin/trunk' })
     vi.mocked(api.gitBranch).mockResolvedValue({ current: 'main', names: ['main', 'origin/topic'] })
@@ -1308,10 +1342,12 @@ describe('GitView worktree', () => {
       openMoreMenu()
       act(() => { labelledButton('Git worktrees…', 'Git Worktree…').click() })
       await flush()
-      const base = document.querySelector<HTMLSelectElement>('select[aria-label="Base branch"],select[aria-label="基准分支"]')!
-      expect(base.value).toBe('refs/remotes/origin/trunk')
-      expect([...base.options].map(option => option.value)).toContain('refs/heads/origin/topic')
-      act(() => { base.value = 'refs/remotes/origin/topic'; base.dispatchEvent(new Event('change', { bubbles: true })) })
+      const base = document.querySelector<HTMLButtonElement>('button[aria-label="Base branch"],button[aria-label="基准分支"]')!
+      expect(base.textContent).toBe('origin/trunk')
+      act(() => { base.click() })
+      const topics = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].filter(item => item.textContent === 'origin/topic')
+      expect(topics).toHaveLength(2)
+      act(() => { topics[0]!.click() })
       const input = document.querySelector<HTMLInputElement>('input[aria-label="New branch name"], input[aria-label="新分支名称"]')!
       typeInto(input, 'task')
       await act(async () => { window.dispatchEvent(new Event('focus')) })
@@ -1320,7 +1356,7 @@ describe('GitView worktree', () => {
       expect(add).toHaveBeenLastCalledWith(expect.anything(), 'task', 'task', 'refs/remotes/origin/topic', undefined)
       expect(open).not.toHaveBeenCalled()
       expect(input.value).toBe('task')
-      expect(base.value).toBe('refs/remotes/origin/topic')
+      expect(base.textContent).toBe('origin/topic')
       expect(document.querySelector('[role="alert"]')?.textContent).toContain('offline')
       await act(async () => { labelledButton('Create from cache', '使用缓存创建').click() })
       expect(add).toHaveBeenLastCalledWith(expect.anything(), 'task', 'task', 'refs/remotes/origin/topic', true)

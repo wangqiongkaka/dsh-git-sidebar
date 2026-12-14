@@ -10,8 +10,8 @@
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type UIEvent } from 'react'
 import {
-  Button, IconBranchOutlineRegular, IconChevronRightOutlineRegular, IconCodeOutlineRegular, IconCopyOutlineRegular, IconEllipsisOutlineRegular, IconRefreshOutlineRegular,
-  IconSendOutlineRegular, IconTrashOutlineRegular, Input, Menu, Modal, Tooltip, writeClipboard,
+  Button, IconBranchOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCodeOutlineRegular, IconCopyOutlineRegular, IconEllipsisOutlineRegular, IconRefreshOutlineRegular,
+  IconSendOutlineRegular, IconTrashOutlineRegular, Input, Menu, Modal, Tooltip, writeClipboard, type MenuLabel,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { GitBranchEntry, GitBranchOverview, GitLogEntry, GitOperation, GitStashEntry, GitStatusEntry, GitStatusResult, GitTagEntry, GitWorktree, SessionScope } from './api.ts'
 import { api, SidebarApiError } from './api.ts'
@@ -232,6 +232,69 @@ const LOAD_MORE_THRESHOLD = 48
 const AUTO_REFRESH_MS = 5000
 const AUTO_FETCH_MS = 30_000
 
+function branchOption(id: string) {
+  return { id, label: id }
+}
+
+function BranchSelect({ label, value, options, disabled, onChange }: {
+  label: string
+  value: string
+  options: (MenuLabel | { id: string; label: string; disabled?: boolean })[]
+  disabled?: boolean
+  onChange: (value: string) => void
+}) {
+  const [side, setSide] = useState<'top' | 'bottom'>()
+  const open = side !== undefined
+  const selected = useRef<HTMLSpanElement>(null)
+  const current = options.find(option => option.id === value)
+  const text = current && 'label' in current ? current.label : value
+  const selectedId = current && 'label' in current && !current.disabled ? value : undefined
+
+  function show(trigger: HTMLButtonElement) {
+    const rect = trigger.getBoundingClientRect()
+    const below = window.innerHeight - rect.bottom - 16
+    setSide(below < 200 && below < rect.top - 16 ? 'top' : 'bottom')
+  }
+
+  useLayoutEffect(() => {
+    if (disabled) setSide(undefined)
+    else if (open) selected.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [open, disabled])
+
+  return <Menu
+    portal minWidthFromAnchor
+    className={css.branchAnchor}
+    listClassName={css.branchMenu}
+    open={open}
+    side={side}
+    onClose={() => setSide(undefined)}
+    selectedId={selectedId}
+    items={open ? options.map(option => 'type' in option ? option : {
+      ...option,
+      label: <span title={option.label} aria-current={option.id === selectedId || undefined}
+        ref={option.id === selectedId ? selected : undefined}>{option.label}</span>,
+    }) : []}
+    onSelect={id => {
+      setSide(undefined)
+      if (id !== value) onChange(id)
+    }}
+    anchor={(
+      <button type="button" className={css.gitBranchSelect} aria-label={label} title={text}
+        aria-haspopup="menu" aria-expanded={open} disabled={disabled || !options.length}
+        onClick={event => open ? setSide(undefined) : show(event.currentTarget)}
+        onKeyDown={event => {
+          if (!open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+            event.preventDefault()
+            show(event.currentTarget)
+          }
+        }}>
+        <span>{text}</span>
+        <IconChevronDownOutlineRegular size={12} />
+      </button>
+    )}
+  />
+}
+
 function localBase(branch: string) {
   return branch === 'HEAD' || branch === '' ? branch : `refs/heads/${branch}`
 }
@@ -273,6 +336,7 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
   const [error, setError] = useState<string | null>(null)
   const [remoteError, setRemoteError] = useState<string | null>(null)
   const [branchNames, setBranchNames] = useState<string[]>(snapshot?.branchNames ?? [])
+  const otherBranches = branchNames.filter(name => name !== status?.branch).map(branchOption)
   const [logEntries, setLogEntries] = useState<GitLogEntry[]>(snapshot?.logEntries ?? [])
   const [stashEntries, setStashEntries] = useState<GitStashEntry[]>(snapshot?.stashEntries ?? [])
   const [tagEntries, setTagEntries] = useState<GitTagEntry[]>(snapshot?.tagEntries ?? [])
@@ -1137,15 +1201,10 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
   return (
     <div className={css.git} ref={rootRef} {...scrollProps('root')}>
       <div className={css.gitHeader}>
-        <select
-          className={css.gitBranchSelect}
-          value={status?.branch ?? ''}
-          onChange={(event) => { void checkout(event.target.value) }}
+        <BranchSelect label={t('groupBranch')} value={status?.branch ?? ''}
+          options={status?.branch ? [branchOption(status.branch), ...otherBranches] : otherBranches}
           disabled={busy || (status !== null && !status.isRepo)}
-        >
-          {(status?.branch ?? '') !== '' && <option value={status!.branch}>{status!.branch}</option>}
-          {branchNames.filter(name => name !== status?.branch).map(name => <option key={name} value={name}>{name}</option>)}
-        </select>
+          onChange={branch => { void checkout(branch) }} />
         <button
           type="button"
           className={css.gitSyncButton}
@@ -1170,8 +1229,8 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
             { id: 'push', label: t('pushBranch'), disabled: status?.branch === 'HEAD' },
             { type: 'separator', id: 'remote-separator' },
             { type: 'label', id: 'label-branch', text: t('groupBranch') },
-            { id: 'merge', label: t('mergeBranchMenu'), disabled: branchNames.every(name => name === status?.branch) },
-            { id: 'rebase', label: t('rebaseBranchMenu'), disabled: branchNames.every(name => name === status?.branch) },
+            { id: 'merge', label: t('mergeBranchMenu'), disabled: !otherBranches.length },
+            { id: 'rebase', label: t('rebaseBranchMenu'), disabled: !otherBranches.length },
             { id: 'worktree', label: t('worktreesMenu') },
             { id: 'branch-manage', label: t('branchManageMenu') },
             { id: 'reset-to-remote', label: t('resetToRemoteMenu'), disabled: (status?.ahead ?? 0) === 0 || (status?.behind ?? 0) > 0 },
@@ -1187,7 +1246,7 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
             { id: 'refresh', label: t('refresh') },
           ]}
           onSelect={(id) => {
-            const branch = branchNames.find(name => name !== status?.branch) ?? null
+            const branch = otherBranches[0]?.id ?? null
             setBranchMenuOpen(false)
             if (id === 'change-view') setChangeView(current => current === 'tree' ? 'list' : 'tree')
             if (id === 'fetch-all') void syncRemote('fetch-all')
@@ -1824,14 +1883,7 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
       >
         <p className={css.gitConfirmDesc}>{t('mergeDesc', { source: mergeSource ?? '', current: status?.branch ?? '' })}</p>
         <div className={css.gitBranchFlow}>
-          <select
-            className={css.gitBranchSelect}
-            aria-label={t('mergeTitle')}
-            value={mergeSource ?? ''}
-            onChange={(event) => { setMergeSource(event.target.value) }}
-          >
-            {branchNames.filter(name => name !== status?.branch).map(name => <option key={name} value={name}>{name}</option>)}
-          </select>
+          <BranchSelect label={t('mergeTitle')} value={mergeSource ?? ''} options={otherBranches} onChange={setMergeSource} />
           <span aria-hidden="true">→</span>
           <span title={status?.branch ?? ''}>{status?.branch}</span>
         </div>
@@ -1864,14 +1916,7 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
         <div className={css.gitBranchFlow}>
           <span title={status?.branch ?? ''}>{status?.branch}</span>
           <span aria-hidden="true">→</span>
-          <select
-            className={css.gitBranchSelect}
-            aria-label={t('rebaseTitle')}
-            value={rebaseTarget ?? ''}
-            onChange={(event) => { setRebaseTarget(event.target.value) }}
-          >
-            {branchNames.filter(name => name !== status?.branch).map(name => <option key={name} value={name}>{name}</option>)}
-          </select>
+          <BranchSelect label={t('rebaseTitle')} value={rebaseTarget ?? ''} options={otherBranches} onChange={setRebaseTarget} />
         </div>
         <p className={css.gitRebaseWarning}>{t('rebaseWarning')}</p>
       </Modal>
@@ -1890,24 +1935,21 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
             void addWorktree()
           }}
         >
-          <select
-            className={css.gitBranchSelect}
-            aria-label={t('worktreeBranch')}
-            value={worktreeCreateNew ? '__new__' : worktreeBranch}
+          <BranchSelect
+            label={t('worktreeBranch')}
+            value={worktreeCreateNew ? '' : worktreeBranch}
             disabled={busy}
-            onChange={(event) => {
-              const value = event.target.value
+            options={[
+              { id: '', label: t('worktreeCreateBranch') },
+              ...branchNames.filter(name => !worktrees.some(entry => entry.branch === name)).map(branchOption),
+            ]}
+            onChange={value => {
               setFetchFailure(undefined)
-              setWorktreeCreateNew(value === '__new__')
-              if (value !== '__new__') setWorktreeBranch(value)
-              setWorktreePath(`${worktreePathPrefix}${(value === '__new__' ? worktreeNewBranch || 'new-branch' : value).replace(/[^\w.-]+/g, '-')}`)
+              setWorktreeCreateNew(value === '')
+              if (value) setWorktreeBranch(value)
+              setWorktreePath(`${worktreePathPrefix}${(value || worktreeNewBranch || 'new-branch').replace(/[^\w.-]+/g, '-')}`)
             }}
-          >
-            <option value="__new__">{t('worktreeCreateBranch')}</option>
-            {branchNames
-              .filter(name => !worktrees.some(entry => entry.branch === name))
-              .map(name => <option key={name} value={name}>{name}</option>)}
-          </select>
+          />
           {worktreeCreateNew && (
             <>
               <Input
@@ -1920,18 +1962,20 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
                   setWorktreePath(`${worktreePathPrefix}${(event.target.value || 'new-branch').replace(/[^\w.-]+/g, '-')}`)
                 }}
               />
-              <select className={css.gitBranchSelect} aria-label={t('worktreeBase')} title={worktreeBaseName} value={worktreeBase} disabled={busy} onChange={(event) => {
-                setWorktreeBase(event.target.value)
-                setFetchFailure(undefined)
-              }}>
-                {!worktreeBase && <option value="" disabled>{t(remoteBases ? 'worktreeChooseBase' : 'loading')}</option>}
-                {!!remoteBases?.length && <optgroup label={t('branchRemoteTab')}>
-                  {remoteBases.map(name => <option key={name} value={`refs/remotes/${name}`}>{name}</option>)}
-                </optgroup>}
-                <optgroup label={t('branchLocalTab')}>
-                  {branchNames.map(name => <option key={name} value={localBase(name)}>{name}</option>)}
-                </optgroup>
-              </select>
+              <BranchSelect label={t('worktreeBase')} value={worktreeBase} disabled={busy}
+                options={[
+                  ...(!worktreeBase ? [{ id: '', label: t(remoteBases ? 'worktreeChooseBase' : 'loading'), disabled: true }] : []),
+                  ...(remoteBases?.length ? [
+                    { type: 'label' as const, id: 'remote', text: t('branchRemoteTab') },
+                    ...remoteBases.map(name => ({ id: `refs/remotes/${name}`, label: name })),
+                  ] : []),
+                  { type: 'label', id: 'local', text: t('branchLocalTab') },
+                  ...branchNames.map(name => ({ id: localBase(name), label: name })),
+                ]}
+                onChange={base => {
+                  setWorktreeBase(base)
+                  setFetchFailure(undefined)
+                }} />
             </>
           )}
           <Input
@@ -2039,11 +2083,9 @@ function GitViewContent(props: Parameters<typeof GitView>[0]) {
         )}
       >
         <p className={css.gitConfirmDesc}>{t('worktreeMergeDesc', { source: worktreeMerge?.branch ?? '', target: worktrees.find(entry => entry.path === worktreeTarget)?.branch ?? '' })}</p>
-        <select className={css.gitBranchSelect} aria-label={t('worktreeMergeTitle')} value={worktreeTarget} onChange={(event) => { setWorktreeTarget(event.target.value) }}>
-          {worktrees.filter(entry => entry.path !== worktreeMerge?.path && entry.branch !== undefined && !entry.prunable).map(entry => (
-            <option key={entry.path} value={entry.path}>{entry.branch}</option>
-          ))}
-        </select>
+        <BranchSelect label={t('worktreeMergeTitle')} value={worktreeTarget} onChange={setWorktreeTarget}
+          options={worktrees.flatMap(entry => entry.path !== worktreeMerge?.path && entry.branch !== undefined && !entry.prunable
+            ? [{ id: entry.path, label: entry.branch }] : [])} />
       </Modal>
 
       <Modal
