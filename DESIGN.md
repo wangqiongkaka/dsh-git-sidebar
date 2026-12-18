@@ -29,6 +29,14 @@ Git 侧栏原有画板见 [Claude Design](https://claude.ai/code/artifact/129dd7
 | --- | --- |
 | ![审阅入口与行内空态](docs/review-empty.png) | ![窄屏提示换行](docs/review-narrow.png) |
 
+### 桌面差异弹窗
+
+「查看差异」与「审阅队友改动」共用弹窗宽度，最大 1200px，两侧各留至少 24px。宿主样式先加载或后加载时，768px 宽的窗口均可并排查看新旧代码，无需横向滚动。滚动差异时批注框保持可见。
+
+| 中文深色 · 1440px | 英文浅色 · 768px |
+| --- | --- |
+| ![双栏差异预览（模拟数据）](docs/diff-desktop.png) | ![较窄窗口中的差异预览（模拟数据）](docs/diff-compact.png) |
+
 ## 分支下拉框
 
 侧栏分支切换、合并来源、变基目标、Worktree 分支、基准分支和合并目标共用宿主菜单。外观参照 `dsh-harness-provider` 的 `ModalSelect`。弹窗控件高 34px，侧栏顶部保留 28px 与同步按钮对齐。截图来自插件组件预览，使用模拟的 Git 响应。
